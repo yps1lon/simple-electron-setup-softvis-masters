@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    />
+    <title>Uphill review</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">uphill<span>review</span></div>
+      <button id="pick-repo" class="btn">Pick repo…</button>
+      <span id="repo-path" class="path">no repository</span>
+      <label class="field">
+        <span>base</span>
+        <input id="base-ref" value="main" spellcheck="false" />
+      </label>
+      <button id="run-review" class="btn btn-primary">Review change</button>
+      <p id="status" class="status"></p>
+    </header>
+
+    <main class="workspace">
+      <section class="canvas">
+        <div class="toolbar">
+          <div class="segmented" id="view-switch">
+            <button data-view="treemap" class="active">Treemap</button>
+            <button data-view="matrix">Matrix</button>
+          </div>
+
+          <div class="stepper">
+            <button id="step-prev" class="btn btn-icon" title="Previous commit">‹</button>
+            <span id="step-label" class="mono">—</span>
+            <button id="step-next" class="btn btn-icon" title="Next commit">›</button>
+          </div>
+
+          <label class="field">
+            <span>depth</span>
+            <select id="depth"></select>
+          </label>
+
+          <label class="field">
+            <span>colour</span>
+            <select id="colour-by">
+              <option value="offence">Offence (I)</option>
+              <option value="cohesion">Relational cohesion (H)</option>
+              <option value="semantic">Semantic cohesion</option>
+            </select>
+          </label>
+
+          <label class="field slider">
+            <span>steeper than</span>
+            <input id="min-steepness" type="range" min="0" max="1" step="0.05" value="0.2" />
+            <output id="min-steepness-value" class="mono">0.20</output>
+          </label>
+        </div>
+
+        <div id="view" class="view"></div>
+        <div id="legend" class="legend"></div>
+      </section>
+
+      <aside id="panel" class="panel"></aside>
+    </main>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

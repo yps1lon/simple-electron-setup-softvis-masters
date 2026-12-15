@@ -1,0 +1,375 @@
+/* Layout and components. Values come from tokens.css only. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: var(--text-md) / 1.45 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  display: grid;
+  grid-template-rows: var(--topbar-h) 1fr;
+  overflow: hidden;
+}
+
+h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+p {
+  margin: 0 0 var(--space-2);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+/* --- top bar --------------------------------------------------------------- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.brand {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin-right: var(--space-2);
+}
+
+.brand span {
+  color: var(--red);
+  margin-left: 2px;
+}
+
+.path {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font: var(--text-sm) var(--font-mono);
+}
+
+.status {
+  margin: 0 0 0 auto;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.status[data-tone="busy"] {
+  color: var(--blue);
+}
+
+.status[data-tone="error"] {
+  color: var(--red);
+}
+
+/* --- controls -------------------------------------------------------------- */
+
+.btn {
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.btn-primary {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #ffffff;
+}
+
+.btn-icon {
+  width: 28px;
+  padding: 0;
+  font-size: var(--text-lg);
+}
+
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.field input:not([type="range"]),
+.field select {
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font: var(--text-sm) var(--font-mono);
+}
+
+.field input:not([type="range"]) {
+  width: 110px;
+}
+
+.slider input {
+  width: 120px;
+  accent-color: var(--red);
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.segmented button {
+  height: 26px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.segmented button + button {
+  border-left: 1px solid var(--border-strong);
+}
+
+.segmented button.active {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.stepper .mono {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+
+/* --- workspace ------------------------------------------------------------- */
+
+.workspace {
+  display: grid;
+  grid-template-columns: 1fr var(--panel-w);
+  min-height: 0;
+}
+
+.canvas {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.view {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.view svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.legend {
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.panel {
+  overflow-y: auto;
+  padding: var(--space-4);
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.placeholder {
+  display: grid;
+  place-content: center;
+  height: 100%;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+/* --- shared pieces for the views ----------------------------------------- */
+
+/* Metric rows in the panel: label left, number right. */
+.metric {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.metric dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.tag.red {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.tag.amber {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.tag.blue {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+/* SVG text in the views. */
+.view text {
+  fill: var(--text);
+  font: var(--text-xs) var(--font-ui);
+  pointer-events: none;
+}
+
+.view .label-muted {
+  fill: var(--text-muted);
+}
+
+/* --- dependency arrows (views/arrows.ts) ---------------------------------- */
+
+.arrow {
+  fill: none;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.arrow.plain {
+  stroke: var(--text-muted);
+  opacity: 0.55;
+}
+
+.arrow.uphill {
+  stroke: var(--red);
+}
+
+.arrow.cycle {
+  stroke: var(--amber);
+}
+
+.arrow.out {
+  stroke: var(--blue);
+}
+
+.arrow.in {
+  stroke: var(--violet);
+}
+
+/* The PR made this link uphill: solid glow for a new import, dashed for drift. */
+.arrow-glow {
+  stroke: #ffffff;
+  stroke-linecap: round;
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.arrow-glow.drift {
+  stroke-dasharray: 6 5;
+}
+
+.arrow-hit {
+  stroke: transparent;
+  stroke-width: 12;
+  cursor: pointer;
+}
+
+.view text.arrow-count {
+  font: 600 var(--text-xs) var(--font-mono);
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+}
+
+.view text.arrow-count.uphill {
+  fill: var(--red);
+}
+
+.view text.arrow-count.cycle {
+  fill: var(--amber);
+}
+
+.view text.arrow-count.out {
+  fill: var(--blue);
+}
+
+.view text.arrow-count.in {
+  fill: var(--violet);
+}

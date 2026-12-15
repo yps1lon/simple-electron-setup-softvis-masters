@@ -1,0 +1,51 @@
+/*
+ * Design tokens: the only place colours, type and spacing are defined.
+ * Dark analyst tool: quiet greys, numbers in monospace, and colour only
+ * where it means something:
+ *   red   = worse (uphill offence, weak cohesion)
+ *   amber = cycle (ADP)
+ *   blue  = selection, "changed in this PR", what a selected folder imports
+ *   violet = what depends on a selected folder
+ * colour.ts repeats the hex values that d3 needs; keep the two in step.
+ */
+:root {
+  color-scheme: dark;
+
+  --bg: #0e0f11;
+  --surface: #16181b;
+  --raised: #1d2024;
+  --hover: #24282d;
+  --border: #2a2e33;
+  --border-strong: #3a3f46;
+
+  --text: #e6e8eb;
+  --text-muted: #8b9099;
+  --text-faint: #5c626b;
+
+  --red: #e5484d;
+  --red-soft: rgb(229 72 77 / 0.16);
+  --amber: #f5a524;
+  --amber-soft: rgb(245 165 36 / 0.16);
+  --blue: #4c8dff;
+  --blue-soft: rgb(76 141 255 / 0.18);
+  --violet: #a78bfa;
+
+  --font-ui: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 15px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+
+  --radius: 6px;
+  --radius-sm: 4px;
+  --topbar-h: 48px;
+  --panel-w: 360px;
+}
