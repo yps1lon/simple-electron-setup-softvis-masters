@@ -474,3 +474,36 @@ p {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* --- cascaded treemap (views/treemap.ts) ---------------------------------- */
+
+.cascade .cell-shape {
+  stroke: var(--bg);
+  stroke-width: 1;
+  cursor: pointer;
+}
+
+.cascade .cell-shape.changed {
+  stroke: var(--blue);
+  stroke-width: 2;
+}
+
+.cascade .cell-shape.cycle {
+  stroke: var(--amber);
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+
+.cascade .cell-shape.picked {
+  stroke: var(--text);
+  stroke-width: 2.5;
+  stroke-dasharray: none;
+}
+
+.cascade .cell.dim {
+  opacity: 0.28;
+}
+
+.cascade text {
+  pointer-events: none;
+}
