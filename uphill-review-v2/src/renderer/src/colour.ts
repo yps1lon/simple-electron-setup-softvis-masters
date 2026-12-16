@@ -44,10 +44,22 @@ export const H_HEALTHY = 1.5;
  * Lives here, not in the engine, so moving the slider needs no new review.
  */
 export function offenceByFolder(level: Level, minSteepness: number): Map<FolderPath, number> {
-  void level;
-  void minSteepness;
-  // TODO: write this (about 10 lines).
-  return new Map();
+  const sums = new Map<FolderPath, number>();
+  let maxSum = 0;
+
+  for (const link of level.links) {
+    if (link.steepness <= 0 || link.steepness < minSteepness) continue;
+    const next = (sums.get(link.from) ?? 0) + link.steepness;
+    sums.set(link.from, next);
+    if (next > maxSum) maxSum = next;
+  }
+
+  const normalized = new Map<FolderPath, number>();
+  for (const folder of Object.keys(level.folders)) {
+    const sum = sums.get(folder) ?? 0;
+    normalized.set(folder, maxSum === 0 ? 0 : sum / maxSum);
+  }
+  return normalized;
 }
 
 /** Badness of one folder under the chosen mode. */

@@ -66,12 +66,30 @@ export function everyArrow(
   boxFor: (folder: FolderPath, depth: number) => Box | undefined,
   minSteepness: number,
 ): Arrow[] {
-  void boxes;
-  void step;
-  void boxFor;
-  void minSteepness;
-  // TODO: write this (about 15 lines).
-  return [];
+  const arrows: Arrow[] = [];
+
+  for (const box of boxes) {
+    if (box.hasChildren) continue;
+    const levelIndex = Math.max(0, Math.min(box.depth, step.levels.length) - 1);
+    const level = step.levels[levelIndex];
+    if (!level) continue;
+
+    for (const link of level.links) {
+      if (link.from !== box.folder) continue;
+      const target = boxFor(link.to, box.depth);
+      if (!target || target === box) continue;
+
+      arrows.push({
+        link,
+        source: box,
+        target,
+        direction: "plain",
+        story: whatThePullRequestDid(link, minSteepness),
+      });
+    }
+  }
+
+  return arrows;
 }
 
 /**
@@ -86,9 +104,31 @@ export function chooseArrowsToShow(
   all: Arrow[],
   options: { minSteepness: number; selectedFolder: Box | null; selectedLink: { from: FolderPath; to: FolderPath } | null },
 ): Arrow[] {
-  void options;
-  // TODO: write this (about 20 lines).
-  return all;
+  const { minSteepness, selectedFolder, selectedLink } = options;
+
+  const visible =
+    minSteepness > 0
+      ? all.filter((arrow) => arrow.link.steepness >= minSteepness - ROUNDING_NOISE)
+      : all;
+
+  if (selectedLink !== null) {
+    return visible.filter(
+      (arrow) => arrow.link.from === selectedLink.from && arrow.link.to === selectedLink.to,
+    );
+  }
+
+  if (selectedFolder !== null) {
+    const crossing: Arrow[] = [];
+    for (const arrow of visible) {
+      const sourceIn = isInside(arrow.source, selectedFolder);
+      const targetIn = isInside(arrow.target, selectedFolder);
+      if (sourceIn === targetIn) continue;
+      crossing.push({ ...arrow, direction: sourceIn ? "out" : "in" });
+    }
+    return crossing;
+  }
+
+  return visible;
 }
 
 /**

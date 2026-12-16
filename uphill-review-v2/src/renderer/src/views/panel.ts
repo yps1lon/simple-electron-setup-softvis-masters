@@ -1,30 +1,195 @@
-import type { State } from "../state";
+import type { FolderLink, FolderPath, Level, Step } from "../../../shared/types";
+import { currentLevel, currentStep, setState, type State } from "../state";
 
-/**
- * The side panel: what the selection is, in numbers, and what to do about it.
- * Old file to read first: uphill-review/src/renderer/panel.js
- *
- * Folder selected:
- * - its four metrics: I (with Ca, Ce), H (with R, N), semantic cohesion, and
- *   which cycle it is in with the other folders of that cycle
- * - its uphill links out and in, each clickable (selects the link)
- *
- * Link selected:
- * - from -> to, steepness now and at the start of the PR, imports (+added)
- * - the example file imports; clicking one calls window.uphill.openFile
- * - Meant / Move / Flip buttons -> window.uphill.recordDecision, then put
- *   the returned records into state.review.decisions; show an existing
- *   decision with an Undo (removeDecision)
- *
- * Nothing selected: the PR summary (commits, agent-assisted commits, new
- * uphill links, cycles at this depth).
- */
+/** Create a small DOM element with optional class and text. */
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** Add a label / value row to a definition list. */
+function addMetricRow(dl: HTMLDListElement, label: string, value: string): void {
+  const row = el("div", "metric");
+  row.append(el("dt", undefined, label), el("dd", undefined, value));
+  dl.append(row);
+}
+
+/** Render clickable link rows (e.g. steepest uphill links or a folder's in/out links). */
+function renderLinkList(title: string, links: FolderLink[]): HTMLElement {
+  const section = el("section", "panel-section");
+  section.append(el("h3", "panel-heading", `${title} (${links.length})`));
+
+  if (links.length === 0) {
+    section.append(el("p", "muted", "None at this threshold."));
+    return section;
+  }
+
+  const list = el("ul", "panel-list");
+  for (const link of links.slice(0, 12)) {
+    const li = el("li");
+    const button = el("button", "panel-item");
+    button.type = "button";
+    const route = el("span", "mono", `${link.from} -> ${link.to}`);
+    const badgeClass = link.steepness > 0 ? "tag red" : "tag";
+    const badge = el("span", badgeClass, `${link.steepness >= 0 ? "+" : ""}${link.steepness.toFixed(2)}`);
+    button.append(route, badge);
+    button.addEventListener("click", () => {
+      setState({ selection: { kind: "link", from: link.from, to: link.to } });
+    });
+    li.append(button);
+    list.append(li);
+  }
+  section.append(list);
+  return section;
+}
+
+/** Render the PR summary when nothing is selected. */
+function renderSummary(container: HTMLElement, state: State, step: Step, level: Level): void {
+  const review = state.review!;
+  container.append(el("h2", undefined, "PR Summary"));
+
+  const commitSteps = review.steps.slice(1);
+  const agentCommits = commitSteps.filter((s) => s.commit?.authorClass === "agent").length;
+  const uphillLinks = level.links.filter(
+    (l) => l.steepness > 0 && l.steepness >= state.minSteepness,
+  );
+
+  const dl = el("dl");
+  addMetricRow(dl, "Base commit", review.baseCommit.slice(0, 7));
+  addMetricRow(dl, "Commits shown", String(commitSteps.length));
+  addMetricRow(dl, "Agent commits", String(agentCommits));
+  addMetricRow(dl, `Folders (depth ${level.depth})`, String(Object.keys(level.folders).length));
+  addMetricRow(dl, `Uphill links (>= ${state.minSteepness.toFixed(2)})`, String(uphillLinks.length));
+  addMetricRow(dl, "Changed folders", String(step.foldersChangedSinceStart.length));
+  container.append(dl);
+
+  container.append(renderLinkList("Steepest uphill links", uphillLinks));
+}
+
+/** Find a folder's metrics at the current depth or its own depth. */
+function findFolderMetrics(folder: FolderPath, step: Step, current: Level) {
+  if (current.folders[folder]) {
+    return { level: current, metrics: current.folders[folder] };
+  }
+  const depth = folder === "." ? 1 : folder.split("/").length;
+  const level = step.levels[Math.min(depth, step.levels.length) - 1];
+  const metrics = level?.folders[folder];
+  return level && metrics ? { level, metrics } : null;
+}
+
+/** Render details for one selected folder. */
+function renderFolder(container: HTMLElement, step: Step, level: Level, folder: FolderPath): void {
+  const found = findFolderMetrics(folder, step, level);
+  container.append(el("h2", "mono", folder));
+
+  if (!found) {
+    container.append(el("p", "muted", "Folder does not exist at this commit."));
+    return;
+  }
+
+  const { level: folderLevel, metrics } = found;
+  const dl = el("dl");
+  addMetricRow(dl, "Files", String(metrics.files));
+  addMetricRow(dl, "Instability (I)", metrics.instability.toFixed(2));
+  addMetricRow(dl, "Afferent files (Ca)", String(metrics.afferent));
+  addMetricRow(dl, "Efferent files (Ce)", String(metrics.efferent));
+  addMetricRow(
+    dl,
+    "Relational cohesion (H)",
+    metrics.relationalCohesion === 0 ? "stub (TODO)" : metrics.relationalCohesion.toFixed(2),
+  );
+  addMetricRow(
+    dl,
+    "Semantic cohesion",
+    metrics.semanticCohesion === null ? "stub (TODO)" : metrics.semanticCohesion.toFixed(2),
+  );
+  addMetricRow(dl, "Cycle (ADP)", metrics.cycleId === null ? "none" : `#${metrics.cycleId + 1}`);
+  container.append(dl);
+
+  const outgoing = folderLevel.links.filter((l) => l.from === folder);
+  const incoming = folderLevel.links.filter((l) => l.to === folder);
+  container.append(renderLinkList("Imports out (efferent)", outgoing));
+  container.append(renderLinkList("Imported by (afferent)", incoming));
+}
+
+/** Render details for one selected folder-to-folder link. */
+function renderLink(
+  container: HTMLElement,
+  state: State,
+  step: Step,
+  current: Level,
+  from: FolderPath,
+  to: FolderPath,
+): void {
+  const link =
+    current.links.find((l) => l.from === from && l.to === to) ??
+    step.levels.flatMap((lvl) => lvl.links).find((l) => l.from === from && l.to === to);
+
+  container.append(el("h2", "mono", `${from} -> ${to}`));
+
+  if (!link) {
+    container.append(el("p", "muted", "Link does not exist at this commit."));
+    return;
+  }
+
+  const dl = el("dl");
+  addMetricRow(dl, "Steepness I(to) - I(from)", link.steepness.toFixed(2));
+  addMetricRow(
+    dl,
+    "Steepness at PR start",
+    link.steepnessAtStart === null ? "new link" : link.steepnessAtStart.toFixed(2),
+  );
+  addMetricRow(
+    dl,
+    "File imports",
+    link.importsAdded > 0 ? `${link.imports} (+${link.importsAdded} in PR)` : String(link.imports),
+  );
+  addMetricRow(dl, "Kind", link.kind);
+  container.append(dl);
+
+  const section = el("section", "panel-section");
+  section.append(el("h3", "panel-heading", `Example file imports (${link.examples.length})`));
+  const list = el("ul", "panel-list");
+  for (const edge of link.examples) {
+    const li = el("li");
+    const btn = el("button", "panel-item");
+    btn.type = "button";
+    btn.append(el("span", "mono", `${edge.from} -> ${edge.to}`), el("span", "tag", edge.kind));
+    btn.addEventListener("click", () => {
+      if (state.repo) void window.uphill.openFile(state.repo, edge.from);
+    });
+    li.append(btn);
+    list.append(li);
+  }
+  section.append(list);
+  container.append(section);
+}
+
+/** Draw the side panel for the current selection (or PR summary when nothing is selected). */
 export function drawPanel(container: HTMLElement, state: State): void {
   container.replaceChildren();
-  const heading = document.createElement("h2");
-  heading.textContent = state.selection === null ? "Nothing selected" : "Selection";
-  const note = document.createElement("p");
-  note.className = "muted";
-  note.textContent = "drawPanel in src/renderer/src/views/panel.ts is not written yet.";
-  container.append(heading, note);
+  const step = currentStep(state);
+  const level = currentLevel(state);
+
+  if (!state.review || !step || !level) {
+    container.append(
+      el("h2", undefined, "Ready"),
+      el("p", "muted", "Pick a git repo (such as ../outline), set base (e.g. 1cc4d879d~1), and click Review change."),
+    );
+    return;
+  }
+
+  if (state.selection === null) {
+    renderSummary(container, state, step, level);
+  } else if (state.selection.kind === "folder") {
+    renderFolder(container, step, level, state.selection.folder);
+  } else {
+    renderLink(container, state, step, level, state.selection.from, state.selection.to);
+  }
 }

@@ -1,24 +1,27 @@
 import type { DecisionRecord, FolderPath } from "../../shared/types";
-import { todo } from "./todo";
 
 /**
- * architecture.yaml in the reviewed repo: one record per decided link.
- * Old file to read first: uphill-review/src/engine/decisions.ts
- *
- * Use yaml's parseDocument (not parse) when saving, so comments a person
- * wrote in the file survive. A missing file means no decisions yet.
- * Deciding the same link again replaces its record. Keep records sorted by
- * from, then to, so the file diffs cleanly.
+ * Read saved architectural decisions from `architecture.yaml`.
+ * MVP stub: returns [] so reviews run without YAML persistence yet.
  */
-
 export function readDecisions(file: string): DecisionRecord[] {
-  return todo("readDecisions", file);
+  // TODO(me): Parse `file` with yaml.parseDocument when it exists.
+  void file;
+  return [];
 }
 
+/** Save or replace a decision record in `architecture.yaml`. */
 export function saveDecision(file: string, record: DecisionRecord): DecisionRecord[] {
-  return todo("saveDecision", file, record);
+  // TODO(me): Update `file` in place using yaml.parseDocument so comments survive.
+  void file;
+  return [record];
 }
 
+/** Delete a decision record for `(from, to)` from `architecture.yaml`. */
 export function deleteDecision(file: string, from: FolderPath, to: FolderPath): DecisionRecord[] {
-  return todo("deleteDecision", file, from, to);
+  // TODO(me): Remove matching record from `file` and write it back.
+  void file;
+  void from;
+  void to;
+  return [];
 }

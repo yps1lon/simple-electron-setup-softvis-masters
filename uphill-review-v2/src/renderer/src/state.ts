@@ -3,11 +3,11 @@ import type { FolderPath, Level, Review, Step } from "../../shared/types";
 /**
  * The whole UI state in one object. Views never keep their own copy of what
  * is selected: they read it here and call setState, and every view redraws
- * from the same state. That is what keeps a click in the matrix and the
- * treemap in sync.
+ * from the same state. That keeps clicks in the treemap and force-directed
+ * graph in sync.
  */
 
-export type ViewName = "treemap" | "matrix";
+export type ViewName = "treemap" | "graph" | "both";
 export type ColourBy = "offence" | "cohesion" | "semantic";
 
 export type Selection =

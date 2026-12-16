@@ -1,44 +1,160 @@
-import type { FolderPath, Level, Snapshot } from "../../shared/types";
-import type { FileVectors } from "./metrics/semantic-cohesion";
-import { todo } from "./todo";
+import type { FileEdge, FolderLink, FolderMetrics, FolderPath, Level, Snapshot } from "../../shared/types";
+import { folderAt, folderOf, linkKey, linkKind } from "./folders";
+import { isIgnored, isSourceFile } from "./imports";
+import { findCycles } from "./metrics/cycles";
+import { instabilityByFolder } from "./metrics/instability";
+import { relationalCohesionByFolder } from "./metrics/relational-cohesion";
+import { semanticCohesionByFolder, type FileVectors } from "./metrics/semantic-cohesion";
 
-/**
- * One Level: every folder's four metrics and every link, at one depth, for
- * one snapshot. Puts the metric files together.
- * Old file to read first: measureEveryLevel in uphill-review/src/engine/offender-map.ts
- *
- * Steps:
- * 1. instabilityByFolder, relationalCohesionByFolder, semanticCohesionByFolder
- * 2. links: group edges by (folderAt(from), folderAt(to)), skip same-folder;
- *    imports = count, examples = first five
- * 3. steepness = I(to) - I(from); steepnessAtStart and importsAdded from `start`
- * 4. findCycles on the links; set cycleId on folders and inCycle on links
- * 5. sort links steepest first
- */
-
-/** What step 0 looked like, so later steps can say what the PR changed. */
+/** Baseline measurements from step 0 so later commits can report what the PR changed. */
 export interface StartingPoint {
   /** Depth -> linkKey -> steepness at step 0. */
   steepnessByDepth: Map<number, Map<string, number>>;
-  /** Every file import at step 0, as from + "\0" + to. */
+  /** Every file-to-file import at step 0, keyed as `from + "\0" + to`. */
   fileImports: Set<string>;
 }
 
+interface LinkAccumulator {
+  from: FolderPath;
+  to: FolderPath;
+  imports: number;
+  importsAdded: number;
+  examples: FileEdge[];
+}
+
+/** Measure all folders, links, and cycles for one snapshot at one folder depth. */
 export function measureLevel(
   snapshot: Snapshot,
   vectors: FileVectors,
   depth: number,
   start: StartingPoint | null,
 ): Level {
-  return todo("measureLevel", snapshot, vectors, depth, start);
+  const instabilityMap = instabilityByFolder(snapshot.files, snapshot.edges, depth);
+  const cohesionMap = relationalCohesionByFolder(snapshot.files, snapshot.edges, depth);
+  const semanticMap = semanticCohesionByFolder(vectors, snapshot.files, depth);
+
+  // Group cross-folder file edges into folder-to-folder links.
+  const linkBuckets = new Map<string, LinkAccumulator>();
+  for (const edge of snapshot.edges) {
+    const from = folderAt(edge.from, depth);
+    const to = folderAt(edge.to, depth);
+    if (from === to) continue;
+
+    const key = linkKey(from, to);
+    let bucket = linkBuckets.get(key);
+    if (!bucket) {
+      bucket = { from, to, imports: 0, importsAdded: 0, examples: [] };
+      linkBuckets.set(key, bucket);
+    }
+
+    bucket.imports += 1;
+    if (start && !start.fileImports.has(linkKey(edge.from, edge.to))) {
+      bucket.importsAdded += 1;
+    }
+    if (bucket.examples.length < 5) {
+      bucket.examples.push(edge);
+    }
+  }
+
+  const startSteepness = start?.steepnessByDepth.get(depth);
+  const links: FolderLink[] = [];
+
+  for (const [key, bucket] of linkBuckets) {
+    const fromI = instabilityMap.get(bucket.from)?.instability ?? 0;
+    const toI = instabilityMap.get(bucket.to)?.instability ?? 0;
+    const steepness = toI - fromI;
+    const baseline = startSteepness?.get(key);
+
+    links.push({
+      from: bucket.from,
+      to: bucket.to,
+      imports: bucket.imports,
+      steepness,
+      steepnessAtStart: baseline === undefined ? null : baseline,
+      importsAdded: bucket.importsAdded,
+      inCycle: false,
+      kind: linkKind(bucket.from, bucket.to),
+      examples: bucket.examples,
+    });
+  }
+
+  // Detect cycles and tag participating folders and links.
+  const folderNames = [...instabilityMap.keys()].sort();
+  const cycles = findCycles(folderNames, links);
+  const cycleIdByFolder = new Map<FolderPath, number>();
+  cycles.forEach((group, id) => {
+    for (const folder of group) cycleIdByFolder.set(folder, id);
+  });
+
+  for (const link of links) {
+    const fromCycle = cycleIdByFolder.get(link.from);
+    const toCycle = cycleIdByFolder.get(link.to);
+    link.inCycle = fromCycle !== undefined && fromCycle === toCycle;
+  }
+
+  // Sort links steepest first, then by import count, then by folder names for stability.
+  links.sort(
+    (a, b) =>
+      b.steepness - a.steepness ||
+      b.imports - a.imports ||
+      a.from.localeCompare(b.from) ||
+      a.to.localeCompare(b.to),
+  );
+
+  const folders: Record<FolderPath, FolderMetrics> = {};
+  for (const folder of folderNames) {
+    const inst = instabilityMap.get(folder)!;
+    const coh = cohesionMap.get(folder) ?? { internalImports: 0, relationalCohesion: 0 };
+    folders[folder] = {
+      files: inst.files,
+      afferent: inst.afferent,
+      efferent: inst.efferent,
+      instability: inst.instability,
+      internalImports: coh.internalImports,
+      relationalCohesion: coh.relationalCohesion,
+      semanticCohesion: semanticMap.get(folder) ?? null,
+      cycleId: cycleIdByFolder.get(folder) ?? null,
+    };
+  }
+
+  return { depth, folders, links, cycles };
 }
 
-/** Read step 0 once at every depth to build the StartingPoint. */
+/** Capture step 0's link steepnesses and file imports so later steps can compute drift. */
 export function rememberStart(snapshot: Snapshot, deepestDepth: number): StartingPoint {
-  return todo("rememberStart", snapshot, deepestDepth);
+  const steepnessByDepth = new Map<number, Map<string, number>>();
+  const fileImports = new Set<string>(snapshot.edges.map((e) => linkKey(e.from, e.to)));
+
+  for (let depth = 1; depth <= deepestDepth; depth++) {
+    const inst = instabilityByFolder(snapshot.files, snapshot.edges, depth);
+    const linkSteepness = new Map<string, number>();
+
+    for (const edge of snapshot.edges) {
+      const from = folderAt(edge.from, depth);
+      const to = folderAt(edge.to, depth);
+      if (from === to) continue;
+
+      const key = linkKey(from, to);
+      if (!linkSteepness.has(key)) {
+        const fromI = inst.get(from)?.instability ?? 0;
+        const toI = inst.get(to)?.instability ?? 0;
+        linkSteepness.set(key, toI - fromI);
+      }
+    }
+
+    steepnessByDepth.set(depth, linkSteepness);
+  }
+
+  return { steepnessByDepth, fileImports };
 }
 
-/** Folders holding source files that changed: what the treemap outlines in blue. */
+/** Unique folders containing source files from a list of changed repo paths. */
 export function foldersOfChangedFiles(changed: string[]): FolderPath[] {
-  return todo("foldersOfChangedFiles", changed);
+  const folders = new Set<FolderPath>();
+  for (const file of changed) {
+    if (isSourceFile(file) && !isIgnored(file)) {
+      folders.add(folderOf(file));
+    }
+  }
+  return [...folders].sort();
 }

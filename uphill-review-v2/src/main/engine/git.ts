@@ -1,63 +1,163 @@
-import type { CommitRef } from "../../shared/types";
-import { todo } from "./todo";
+import { execFileSync } from "node:child_process";
+import * as os from "node:os";
+import type { AuthorClass, CommitRef } from "../../shared/types";
 
-/**
- * Every git command the tool runs. Git is only ever read here.
- * Old file to read first: uphill-review/src/engine/git.ts
- *
- * Use child_process.execFileSync("git", ["-C", repo, ...args]) and give it a
- * large maxBuffer (Outline's ls-tree is several MB).
- */
+/** Read-only git commands against `repo`. */
 
-/** Run git and return stdout as text, trimmed. */
-export function git(repo: string, args: string[]): string {
-  return todo("git", repo, args);
+const MAX_GIT_BUFFER = 64 * 1024 * 1024;
+const FIELD_SEP = "\x1f";
+
+const AGENT_PATTERNS: ReadonlyArray<{ name: string; pattern: RegExp }> = [
+  { name: "Claude", pattern: /claude|anthropic/i },
+  { name: "Copilot", pattern: /copilot/i },
+  { name: "Cursor", pattern: /cursor/i },
+  { name: "Devin", pattern: /devin/i },
+  { name: "Codex", pattern: /codex|openai/i },
+  { name: "Aider", pattern: /aider/i },
+  { name: "Jules", pattern: /jules/i },
+];
+
+function gitBuffer(repo: string, args: string[], input?: string): Buffer{
+  const reader = execFileSync("git", ["-C", repo, ...args], {
+    maxBuffer: MAX_GIT_BUFFER,
+    windowsHide: true,
+    input: input
+  })
+  return reader
 }
 
-/** A branch, tag or "HEAD~1" turned into a full commit hash (git rev-parse --verify <ref>^{commit}). */
+/** Run git in `repo` and return trimmed stdout. */
+function git(repo: string, args: string[]): string {
+  const output = execFileSync("git", ["-C", repo, ...args], {
+    encoding: "utf8",
+    maxBuffer: MAX_GIT_BUFFER,
+    windowsHide: true,
+  })
+    return output.trim()
+}
+
+/** Resolve any ref (branch, tag, HEAD~1) to a full 40-char commit hash; throw if invalid. */
 export function resolveCommit(repo: string, ref: string): string {
-  return todo("resolveCommit", repo, ref);
+  const resCommit = git(repo, ["rev-parse", "--verify",`${ref}^{commit}`
+  ])
+  return resCommit
 }
 
-/** Where the branch left the base (git merge-base a b); null when they share no history. */
+/** Common ancestor of `a` and `b`, or null if none. */
 export function mergeBase(repo: string, a: string, b: string): string | null {
-  return todo("mergeBase", repo, a, b);
+  try{
+    const merger = git(repo, ["merge-base",a,b])
+    return merger || null
+  } catch{
+    return null
+  }
 }
 
-/** Commits after `from` up to and including `to`, oldest first, first parent only (git rev-list --first-parent --reverse from..to). */
+/** First-parent commits in `from..to`, oldest first. */
 export function commitsBetween(repo: string, from: string, to: string): string[] {
-  return todo("commitsBetween", repo, from, to);
+  const commits = git(repo, ["rev-list","--first-parent","--reverse", `${from}..${to}`])
+  if(commits === ""){
+    return []
+  } else {
+    return commits.split("\n")
+  }
 }
 
-/** Every file path at a commit (git ls-tree -r --name-only <commit>). */
+/** All repo-relative file paths at `commit`. */
 export function listFiles(repo: string, commit: string): string[] {
-  return todo("listFiles", repo, commit);
+  const list = git(repo, ["ls-tree", "-r", "-z", "--name-only", `${commit}^{commit}`])
+  if(list === ""){
+    return []
+  } else {
+    return list.split("\0").filter(Boolean)
+  }
 }
 
-/**
- * The text of many files at a commit in one go. Spawning git once per file is
- * far too slow on Outline, so feed "<commit>:<path>" lines to
- * git cat-file --batch and split its output. Null for a path that is missing.
- */
+/** Batch-read file contents at `commit` via `cat-file --batch`; missing paths map to null. */
 export function readFiles(repo: string, commit: string, paths: string[]): Map<string, string | null> {
-  return todo("readFiles", repo, commit, paths);
+  const result = new Map<string, string | null>();
+  if (paths.length === 0) return result;
+
+  const lines = paths.map((p) => `${commit}:${p}`);
+  const input = lines.join("\n") + "\n";
+  const reader = gitBuffer(repo, ["cat-file", "--batch"], input);
+
+  let position = 0;
+  for (const path of paths) {
+    const lineEnd = reader.indexOf("\n", position);
+    const header = reader.subarray(position, lineEnd).toString("utf8");
+    position = lineEnd + 1;
+
+    if (header.endsWith(" missing") || header.endsWith(" ambiguous")) {
+      result.set(path, null);
+      continue;
+    }
+
+    const byteSize = Number(header.split(" ")[2]);
+    const content = reader.subarray(position, position + byteSize).toString("utf8");
+    result.set(path, content);
+    position += byteSize + 1;
+  }
+
+  return result;
 }
 
-/** Paths changed between two commits (git diff --name-only a b). */
+/** File paths changed between `older` and `newer`. Renames appear as both old and new paths. */
 export function changedFiles(repo: string, older: string, newer: string): string[] {
-  return todo("changedFiles", repo, older, newer);
+  const output = git(repo, ["diff", "--name-only", "--no-renames", "-z", older, newer]);
+  if (output === "") return [];
+  return output.split("\0").filter(Boolean);
 }
 
-/**
- * Hash, subject, author, date, and whether an agent wrote it: an agent named
- * as author or in a "Co-authored-by:" trailer (Claude, Copilot, Cursor,
- * Devin, ...) makes it "agent"; "[bot]" authors are "bot".
- */
+/** Find coding-agent names mentioned in a string (trailer or bot author). */
+function matchAgents(text: string): string[] {
+  const found: string[] = [];
+  for (const entry of AGENT_PATTERNS) {
+    if (entry.pattern.test(text)) found.push(entry.name);
+  }
+  return found;
+}
+
+/** Classify whether a commit was written by an agent, a bot, or a human. */
+function classifyAuthor(author: string, body: string): { authorClass: AuthorClass; agentTools: string[] } {
+  const tools = new Set<string>();
+
+  for (const match of body.matchAll(/^co-authored-by:\s*(.+)$/gim)) {
+    for (const tool of matchAgents(match[1])) tools.add(tool);
+  }
+
+  if (/Generated with \[Claude Code\]/i.test(body)) tools.add("Claude");
+
+  // Match known agent account names directly on author without catching humans named Claude.
+  if (/^(Copilot|copilot-swe-agent(\[bot\])?|Claude|cursor\[bot\]|devin-ai-integration\[bot\])$/i.test(author)) {
+    for (const tool of matchAgents(author)) tools.add(tool);
+  }
+
+  if (tools.size > 0) return { authorClass: "agent", agentTools: [...tools] };
+  if (/\[bot\]|dependabot|renovate|github-actions/i.test(author)) {
+    return { authorClass: "bot", agentTools: [] };
+  }
+  return { authorClass: "human", agentTools: [] };
+}
+
+/** Commit metadata + authorClass ("agent" | "bot" | "human") + matched agentTools. */
 export function describeCommit(repo: string, commit: string): CommitRef {
-  return todo("describeCommit", repo, commit);
+  const format = `%H${FIELD_SEP}%h${FIELD_SEP}%s${FIELD_SEP}%an${FIELD_SEP}%cI${FIELD_SEP}%B`;
+  const raw = git(repo, ["show", "-s", `--format=${format}`, commit]);
+  const [hash, shortHash, subject, author, date, ...rest] = raw.split(FIELD_SEP);
+  const body = rest.join(FIELD_SEP);
+  const { authorClass, agentTools } = classifyAuthor(author, body);
+
+  return { hash, shortHash, subject, author, date, authorClass, agentTools };
 }
 
-/** git config user.name, for signing decisions. */
+/** `git config user.name` for signing decisions, falling back to OS username. */
 export function userName(repo: string): string {
-  return todo("userName", repo);
+  try {
+    const name = git(repo, ["config", "user.name"]);
+    if (name !== "") return name;
+  } catch {
+    // No git user.name configured in this repo or globally.
+  }
+  return os.userInfo().username;
 }

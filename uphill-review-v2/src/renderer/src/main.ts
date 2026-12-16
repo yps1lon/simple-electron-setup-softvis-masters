@@ -1,13 +1,13 @@
 import "./styles/tokens.css";
 import "./styles/app.css";
 import { getState, setState, subscribe, type ColourBy, type State, type ViewName } from "./state";
-import { drawMatrix } from "./views/matrix";
+import { drawGraph, stopGraph } from "./views/graph";
 import { drawPanel } from "./views/panel";
 import { drawTreemap } from "./views/treemap";
 
 /**
- * The shell: wires the controls to the state, asks main for a review, and
- * redraws the views whenever the state changes. No drawing happens here.
+ * The shell: wires controls to state, asks main for a review, and redraws the
+ * active visualization(s) whenever state changes.
  */
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -27,8 +27,12 @@ const ui = {
   minSteepness: byId<HTMLInputElement>("min-steepness"),
   minSteepnessValue: byId<HTMLOutputElement>("min-steepness-value"),
   view: byId<HTMLDivElement>("view"),
+  legend: byId<HTMLDivElement>("legend"),
   panel: byId<HTMLElement>("panel"),
 };
+
+/** Remember the last container holding a force simulation so we always stop it before clearing. */
+let activeGraphHost: HTMLElement | null = null;
 
 function setStatus(text: string, tone: "info" | "busy" | "error" = "info"): void {
   ui.status.textContent = text;
@@ -45,7 +49,7 @@ ui.pickRepo.addEventListener("click", async () => {
 ui.runReview.addEventListener("click", async () => {
   const { repo } = getState();
   if (repo === null) return setStatus("Pick a repository first.", "error");
-  setStatus("Reading the pull request…", "busy");
+  setStatus("Reading the pull request...", "busy");
   ui.runReview.disabled = true;
   try {
     const review = await window.uphill.review(repo, ui.baseRef.value.trim() || "main");
@@ -58,8 +62,10 @@ ui.runReview.addEventListener("click", async () => {
   }
 });
 
+// Segmented toggle guarantees exactly one of "treemap" | "graph" | "both" is always active.
 ui.viewSwitch.addEventListener("click", (event) => {
-  const view = (event.target as HTMLElement).dataset["view"] as ViewName | undefined;
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-view]");
+  const view = button?.dataset["view"] as ViewName | undefined;
   if (view) setState({ view });
 });
 
@@ -71,7 +77,18 @@ ui.stepNext.addEventListener("click", () => {
 
 ui.depth.addEventListener("change", () => setState({ depth: Number(ui.depth.value), selection: null }));
 ui.colourBy.addEventListener("change", () => setState({ colourBy: ui.colourBy.value as ColourBy }));
-ui.minSteepness.addEventListener("input", () => setState({ minSteepness: Number(ui.minSteepness.value) }));
+
+// Throttle slider redraws to at most once per animation frame so Both mode stays smooth.
+let sliderFrame: number | null = null;
+ui.minSteepness.addEventListener("input", () => {
+  const value = Number(ui.minSteepness.value);
+  ui.minSteepnessValue.textContent = value.toFixed(2);
+  if (sliderFrame !== null) return;
+  sliderFrame = requestAnimationFrame(() => {
+    sliderFrame = null;
+    setState({ minSteepness: Number(ui.minSteepness.value) });
+  });
+});
 
 document.addEventListener("keydown", (event) => {
   if (event.target instanceof HTMLInputElement) return;
@@ -80,7 +97,66 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") setState({ selection: null });
 });
 
+// Re-draw when the Electron window resizes so D3 layouts fill the canvas cleanly.
+let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+window.addEventListener("resize", () => {
+  if (resizeTimer) clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => render(getState()), 120);
+});
+
 // --- state -> screen ---------------------------------------------------------
+
+/** Populate the compact bottom legend bar once. */
+function renderLegend(): void {
+  ui.legend.replaceChildren();
+  const items: Array<[string, string]> = [
+    ["swatch red", "Worse metric / uphill link"],
+    ["swatch blue", "Changed in PR / outgoing selection"],
+    ["swatch violet", "Incoming selection"],
+    ["swatch amber", "Cycle (ADP)"],
+  ];
+  for (const [cls, text] of items) {
+    const item = document.createElement("span");
+    item.className = "legend-item";
+    const swatch = document.createElement("i");
+    swatch.className = cls;
+    item.append(swatch, document.createTextNode(text));
+    ui.legend.append(item);
+  }
+}
+
+/** Render treemap, force-directed graph, or both side by side. */
+function renderViews(state: State): void {
+  if (activeGraphHost) {
+    stopGraph(activeGraphHost);
+    activeGraphHost = null;
+  }
+
+  ui.view.classList.toggle("view-split", state.view === "both");
+
+  if (state.view === "treemap") {
+    drawTreemap(ui.view, state);
+    return;
+  }
+
+  if (state.view === "graph") {
+    activeGraphHost = ui.view;
+    drawGraph(ui.view, state);
+    return;
+  }
+
+  // Split mode ("both"): treemap on the left, force-directed graph on the right.
+  ui.view.replaceChildren();
+  const leftPane = document.createElement("div");
+  leftPane.className = "view-pane";
+  const rightPane = document.createElement("div");
+  rightPane.className = "view-pane";
+  ui.view.append(leftPane, rightPane);
+
+  drawTreemap(leftPane, state);
+  activeGraphHost = rightPane;
+  drawGraph(rightPane, state);
+}
 
 function render(state: State): void {
   ui.repoPath.textContent = state.repo ?? "no repository";
@@ -95,7 +171,7 @@ function render(state: State): void {
   ui.stepPrev.disabled = !review || state.step === 0;
   ui.stepNext.disabled = !review || state.step === review.steps.length - 1;
   ui.stepLabel.textContent = !review
-    ? "—"
+    ? "-"
     : step?.commit
       ? `${state.step}/${review.steps.length - 1} · ${step.commit.shortHash} ${step.commit.subject}`
       : `0/${review.steps.length - 1} · before the PR`;
@@ -110,11 +186,11 @@ function render(state: State): void {
   ui.depth.disabled = !review;
   ui.minSteepnessValue.textContent = state.minSteepness.toFixed(2);
 
-  if (state.view === "treemap") drawTreemap(ui.view, state);
-  else drawMatrix(ui.view, state);
+  renderViews(state);
   drawPanel(ui.panel, state);
 }
 
+renderLegend();
 subscribe(render);
 render(getState());
 setStatus("Pick a repository, check the base branch, then Review change.");

@@ -1,42 +1,258 @@
-import type { State } from "../state";
+import * as d3 from "d3";
+import type { FolderMetrics, FolderPath, Level } from "../../../shared/types";
+import { badness, COLOUR, fillFor, offenceByFolder } from "../colour";
+import { currentStep, setState, type State } from "../state";
+import { arrowDefs, chooseArrowsToShow, drawArrows, everyArrow, type Box } from "./arrows";
 import { placeholder } from "./placeholder";
 
-/**
- * The cascaded treemap: the whole codebase, nested folders stacked inside
- * their parents. Old file to read first: uphill-review/src/renderer/offender-map.js
- * (987 lines; most of it is labels and arrows, the layout itself is short).
- *
- * Encoding:
- * - area     = files (layout from review.layoutFolders, ONCE per review, so
- *              rectangles stay put while stepping through commits)
- * - fill     = badness(...) from colour.ts at the current depth
- * - outline  = blue: folder changed in this PR; amber dashed: folder in a cycle
- * - arrows   = see arrows.ts. After the rectangles are drawn: turn each laid-out
- *              node into a Box, then
- *                all   = everyArrow(boxes, step, boxFor, state.minSteepness)
- *                shown = chooseArrowsToShow(all, { ... from state.selection })
- *                svg.append(arrowDefs()); drawArrows(arrowLayer, shown, ...)
- *              The arrow layer is a <g> appended AFTER the rectangles, so it
- *              sits on top. boxFor(folder, depth) looks a box up in a Map
- *              keyed by folder: build it once per draw.
- * - click a folder -> setState({ selection: { kind: "folder", folder } }):
- *   keep only its arrows (blue out, red in) and open it in the panel
- *
- * Layout recipe with d3:
- *   const root = d3.stratify<{ folder, files }>()
- *     .id(d => d.folder).parentId(d => parentOf(d.folder))(rowsWithEveryAncestor)
- *     .sum(d => d.files)
- *     .sort((a, b) => b.value! - a.value!);
- *   d3.treemap().size([w, h]).paddingTop(18).paddingInner(2).paddingOuter(3)
- *     .tile(d3.treemapSquarify)(root);
- * paddingTop makes room for each folder's label, which is what gives the
- * cascade. Add every missing ancestor ("src", "src/core") as a row with 0
- * files before stratify, or it throws.
- *
- * Draw with plain d3 selections into an <svg>. Return nothing; the shell
- * calls this again on every state change.
- */
+interface LayoutRow {
+  folder: FolderPath;
+  files: number;
+}
+
+/** Parent folder path, or "" for the repository root "." (used by d3.stratify). */
+function parentOf(folder: FolderPath): string {
+  if (folder === ".") return "";
+  const slash = folder.lastIndexOf("/");
+  return slash === -1 ? "." : folder.slice(0, slash);
+}
+
+/** Folder depth in path segments ("." is 0, "server" is 1, "server/models" is 2). */
+function depthOfFolder(folder: FolderPath): number {
+  return folder === "." ? 0 : folder.split("/").length;
+}
+
+/** Merge any folder deeper than `maxDepth` up to its first `maxDepth` segments. */
+function clampFolderDepth(folder: FolderPath, maxDepth: number): FolderPath {
+  if (folder === ".") return ".";
+  const parts = folder.split("/");
+  return parts.length <= maxDepth ? folder : parts.slice(0, maxDepth).join("/");
+}
+
+/** Short display label: the last path segment of a folder. */
+function shortLabel(folder: FolderPath): string {
+  if (folder === ".") return "root";
+  const slash = folder.lastIndexOf("/");
+  return slash === -1 ? folder : folder.slice(slash + 1);
+}
+
+/** Merge folders to `maxDepth` and ensure "." plus every ancestor exists for d3.stratify. */
+function rowsAtDepth(rows: LayoutRow[], maxDepth: number): LayoutRow[] {
+  const byFolder = new Map<FolderPath, number>();
+  byFolder.set(".", 0);
+
+  for (const row of rows) {
+    const clamped = clampFolderDepth(row.folder, maxDepth);
+    byFolder.set(clamped, (byFolder.get(clamped) ?? 0) + row.files);
+
+    let parent = parentOf(clamped);
+    while (parent !== "" && !byFolder.has(parent)) {
+      byFolder.set(parent, 0);
+      parent = parentOf(parent);
+    }
+  }
+
+  return [...byFolder.entries()].map(([folder, files]) => ({ folder, files }));
+}
+
+/** True when any changed folder is equal to or nested inside `folder`. */
+function folderWasChanged(folder: FolderPath, changedFolders: FolderPath[]): boolean {
+  if (folder === ".") return changedFolders.includes(".");
+  return changedFolders.some((c) => c === folder || c.startsWith(folder + "/"));
+}
+
+/** Look up a folder's metrics at its own depth (clamped to available levels). */
+function metricsForFolder(
+  folder: FolderPath,
+  levels: Level[],
+): { level: Level; metrics: FolderMetrics } | null {
+  const depth = Math.max(1, depthOfFolder(folder));
+  const level = levels[Math.min(depth, levels.length) - 1];
+  if (!level) return null;
+  const metrics = level.folders[folder];
+  return metrics ? { level, metrics } : null;
+}
+
+/** Append the diagonal hatch pattern used when a metric is null. */
+function addHatchPattern(defs: d3.Selection<SVGDefsElement, unknown, null, undefined>): void {
+  const pattern = defs
+    .append("pattern")
+    .attr("id", "hatch")
+    .attr("width", 6)
+    .attr("height", 6)
+    .attr("patternUnits", "userSpaceOnUse")
+    .attr("patternTransform", "rotate(45)");
+
+  pattern.append("rect").attr("width", 6).attr("height", 6).attr("fill", COLOUR.surface);
+  pattern
+    .append("line")
+    .attr("x1", 0)
+    .attr("y1", 0)
+    .attr("x2", 0)
+    .attr("y2", 6)
+    .attr("stroke", COLOUR.muted)
+    .attr("stroke-opacity", 0.35)
+    .attr("stroke-width", 2);
+}
+
+/** Draw the cascaded treemap + dependency arrows up to `state.depth`. */
 export function drawTreemap(container: HTMLElement, state: State): void {
-  void state;
-  placeholder(container, "Treemap", "drawTreemap in src/renderer/src/views/treemap.ts");
+  const review = state.review;
+  const step = currentStep(state);
+  if (!review || !step) {
+    placeholder(container, "Cascaded Treemap", "Pick a repository and click Review change.");
+    return;
+  }
+
+  const width = Math.max(300, container.clientWidth);
+  const height = Math.max(240, container.clientHeight);
+  const rows = rowsAtDepth(review.layoutFolders, state.depth);
+
+  const root = d3
+    .stratify<LayoutRow>()
+    .id((d) => d.folder)
+    .parentId((d) => parentOf(d.folder))(rows)
+    .sum((d) => d.files)
+    .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+
+  const layout = d3
+    .treemap<LayoutRow>()
+    .size([width, height])
+    .paddingTop(18)
+    .paddingInner(2)
+    .paddingOuter(3)
+    .tile(d3.treemapSquarify);
+
+  const laidOut = layout(root);
+  const nodes = laidOut
+    .descendants()
+    .filter((n) => n.data.folder !== "." && n.x1 > n.x0 && n.y1 > n.y0);
+
+  // Precompute normalized offence maps per level up to state.depth.
+  const offenceByDepth = new Map<number, Map<FolderPath, number>>();
+  for (const level of step.levels) {
+    if (level.depth <= state.depth) {
+      offenceByDepth.set(level.depth, offenceByFolder(level, state.minSteepness));
+    }
+  }
+
+  const selectedFolderPath = state.selection?.kind === "folder" ? state.selection.folder : null;
+
+  container.replaceChildren();
+  const svg = d3
+    .select(container)
+    .append("svg")
+    .attr("viewBox", `0 0 ${width} ${height}`)
+    .on("click", () => setState({ selection: null }));
+
+  const defs = svg.append("defs");
+  addHatchPattern(defs);
+  svg.node()?.append(arrowDefs());
+
+  const rectLayer = svg.append("g").attr("class", "treemap-rects");
+  const boxes: Box[] = [];
+  const boxByFolder = new Map<FolderPath, Box>();
+
+  for (const node of nodes) {
+    const folder = node.data.folder;
+    const depth = depthOfFolder(folder);
+    const hasChildren = (node.children?.length ?? 0) > 0;
+    const box: Box = {
+      folder,
+      depth,
+      x0: node.x0,
+      y0: node.y0,
+      x1: node.x1,
+      y1: node.y1,
+      hasChildren,
+    };
+    boxes.push(box);
+    boxByFolder.set(folder, box);
+
+    const found = metricsForFolder(folder, step.levels);
+    const fill = found
+      ? fillFor(
+          badness(
+            folder,
+            found.metrics,
+            state.colourBy,
+            offenceByDepth.get(found.level.depth) ?? new Map(),
+          ),
+        )
+      : COLOUR.surface;
+
+    const isSelected = selectedFolderPath === folder;
+    const isChanged = folderWasChanged(folder, step.foldersChangedSinceStart);
+    const inCycle = found?.metrics.cycleId !== null && found !== null;
+
+    const stroke = isSelected
+      ? "#ffffff"
+      : inCycle
+        ? COLOUR.amber
+        : isChanged
+          ? COLOUR.blue
+          : "#2b3038";
+
+    const group = rectLayer
+      .append("g")
+      .attr("class", "treemap-node")
+      .style("cursor", "pointer")
+      .on("click", (event: MouseEvent) => {
+        event.stopPropagation();
+        setState({ selection: { kind: "folder", folder } });
+      });
+
+    group
+      .append("rect")
+      .attr("x", node.x0)
+      .attr("y", node.y0)
+      .attr("width", Math.max(0, node.x1 - node.x0))
+      .attr("height", Math.max(0, node.y1 - node.y0))
+      .attr("rx", 2)
+      .attr("fill", fill)
+      .attr("stroke", stroke)
+      .attr("stroke-width", isSelected ? 2.2 : isChanged || inCycle ? 1.5 : 1)
+      .attr("stroke-dasharray", inCycle && !isSelected ? "4 3" : null);
+
+    const tipText = found
+      ? `${folder}\n${found.metrics.files} files\nI = ${found.metrics.instability.toFixed(2)} (Ca=${found.metrics.afferent}, Ce=${found.metrics.efferent})`
+      : folder;
+    group.append("title").text(tipText);
+
+    const boxW = node.x1 - node.x0;
+    const boxH = node.y1 - node.y0;
+    if (boxW >= 42 && boxH >= 16) {
+      const label = shortLabel(folder);
+      const maxChars = Math.max(3, Math.floor((boxW - 8) / 6.5));
+      const trimmed = label.length > maxChars ? `${label.slice(0, maxChars - 1)}…` : label;
+
+      group
+        .append("text")
+        .attr("x", node.x0 + 5)
+        .attr("y", node.y0 + 13)
+        .text(trimmed);
+    }
+  }
+
+  // Draw dependency arrows above the rectangles.
+  const arrowLayer = svg.append("g").attr("class", "treemap-arrows").node();
+  if (arrowLayer) {
+    const boxFor = (folder: FolderPath): Box | undefined => boxByFolder.get(folder);
+    const allArrows = everyArrow(boxes, step, boxFor, state.minSteepness);
+    const selectedFolderBox = selectedFolderPath ? (boxByFolder.get(selectedFolderPath) ?? null) : null;
+    const selectedLink =
+      state.selection?.kind === "link"
+        ? { from: state.selection.from, to: state.selection.to }
+        : null;
+
+    const shown = chooseArrowsToShow(allArrows, {
+      minSteepness: state.minSteepness,
+      selectedFolder: selectedFolderBox,
+      selectedLink,
+    });
+
+    drawArrows(arrowLayer, shown, state.minSteepness, (link) => {
+      setState({ selection: { kind: "link", from: link.from, to: link.to } });
+    });
+  }
 }
