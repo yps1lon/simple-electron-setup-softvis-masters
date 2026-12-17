@@ -46,19 +46,24 @@ describe("instabilityByFolder()", () => {
 });
 
 describe("End-to-end reviewChange() on Outline PR #11186", () => {
-  it("builds base + PR steps with real Instability metrics and uphill links", () => {
-    const review = reviewChange({ repo: OUTLINE, baseRef: "1cc4d879d~1" });
+  // Outline has 2k+ files; cat-file batch + metrics routinely exceed Vitest's 5s default.
+  it(
+    "builds base + PR steps with real Instability metrics and uphill links",
+    () => {
+      const review = reviewChange({ repo: OUTLINE, baseRef: "1cc4d879d~1" });
 
-    expect(review.steps.length).toBe(2);
-    expect(review.steps[0].commit).toBeNull();
-    expect(review.steps[1].commit?.subject).toContain("#11186");
-    expect(review.deepestDepth).toBeGreaterThanOrEqual(3);
-    expect(review.layoutFolders.length).toBeGreaterThan(20);
+      expect(review.steps.length).toBe(2);
+      expect(review.steps[0].commit).toBeNull();
+      expect(review.steps[1].commit?.subject).toContain("#11186");
+      expect(review.deepestDepth).toBeGreaterThanOrEqual(3);
+      expect(review.layoutFolders.length).toBeGreaterThan(20);
 
-    const depth1 = review.steps[1].levels[0];
-    expect(Object.keys(depth1.folders)).toContain("shared");
-    expect(Object.keys(depth1.folders)).toContain("server");
-    expect(depth1.links.length).toBeGreaterThan(0);
-    expect(depth1.folders["shared"].instability).toBeLessThan(depth1.folders["server"].instability);
-  });
+      const depth1 = review.steps[1].levels[0];
+      expect(Object.keys(depth1.folders)).toContain("shared");
+      expect(Object.keys(depth1.folders)).toContain("server");
+      expect(depth1.links.length).toBeGreaterThan(0);
+      expect(depth1.folders["shared"].instability).toBeLessThan(depth1.folders["server"].instability);
+    },
+    60_000,
+  );
 });

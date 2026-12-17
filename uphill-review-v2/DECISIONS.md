@@ -26,3 +26,12 @@
 - Edge cases: Handled: disconnected folders kept in view via `forceX`/`forceY`, old D3 simulations stopped via `WeakMap` on redraw/view switch to prevent CPU leaks, window resize re-layout.
 - Nested model level: encoding & interaction
 - Read more: Munzner, Visualization Analysis and Design (Ch. 6, Ch. 9, Ch. 12); Observable `@d3/force-directed-graph-component`.
+
+## 2026-12-17 Classic cascaded treemap (down-right offset + feDropShadow)
+- Problem: The nested treemap only used padding gaps, so parent folders did not read as cards stacked behind their children (the Lü / Fogarty cascade look the thesis view is named for).
+- Options: (1) Keep nested padding only, (2) classic cascade after squarify (`heightRight` / `heightBottom`, shrink `x1`/`y1` by `2 * offset * steps`) plus SVG `feDropShadow` on parents, (3) nest child SVG groups under parents and rely on CSS box-shadow.
+- Choice: Classic cascade from Observable `@d3/cascaded-treemap` / v1 `offender-map.js`: `paddingOuter === CASCADE_OFFSET`, post-order edge-touch counts, pre-order shrink, `feDropShadow` on nodes with children. `state.depth` clamping, click selection, and arrow `Box` coords stay on the post-cascade rectangles.
+- Trade-off: Extra O(n) layout pass; float equality on padded edges can miss a touch if rounding drifts (mitigated with `.round(true)`); deep cascades eat area from leaves.
+- Edge cases: Handled: no touching child (0 steps), degenerate rects filtered out, stable sort by value then folder name. Rejected: nesting children inside parent `<g>` for shadow (would complicate arrow midpoints). Out of scope: animated cascade transitions.
+- Nested model level: encoding & interaction / algorithm
+- Read more: Observable `@d3/cascaded-treemap`; Lü and Fogarty, Cascaded Treemaps; MDN `feDropShadow`.

@@ -5,10 +5,17 @@ import { currentStep, setState, type State } from "../state";
 import { arrowDefs, chooseArrowsToShow, drawArrows, everyArrow, type Box } from "./arrows";
 import { placeholder } from "./placeholder";
 
+/** Must match `paddingOuter`: how far a touching child is pulled in from the parent edge. */
+const CASCADE_OFFSET = 3;
+/** Top padding on folders that have children, so the short name fits on the card ledge. */
+const LABEL_PAD = 18;
+
 interface LayoutRow {
   folder: FolderPath;
   files: number;
 }
+
+type RectNode = d3.HierarchyRectangularNode<LayoutRow>;
 
 /** Parent folder path, or "" for the repository root "." (used by d3.stratify). */
 function parentOf(folder: FolderPath): string {
@@ -95,6 +102,76 @@ function addHatchPattern(defs: d3.Selection<SVGDefsElement, unknown, null, undef
     .attr("stroke-width", 2);
 }
 
+/** Soft card shadow for parent folders (Observable / SVG `feDropShadow`). */
+function addCascadeShadow(defs: d3.Selection<SVGDefsElement, unknown, null, undefined>): void {
+  const filter = defs
+    .append("filter")
+    .attr("id", "cascade-shadow")
+    .attr("x", "-20%")
+    .attr("y", "-20%")
+    .attr("width", "140%")
+    .attr("height", "140%");
+
+  filter
+    .append("feDropShadow")
+    .attr("flood-color", "#000")
+    .attr("flood-opacity", 0.45)
+    .attr("dx", 0)
+    .attr("dy", 1)
+    .attr("stdDeviation", 1.4);
+}
+
+/**
+ * Classic cascaded treemap pass (Observable `@d3/cascaded-treemap`).
+ * Post-order: count how many cascade steps sit on the right / bottom edge.
+ * Pre-order: shrink `x1` / `y1` so each parent keeps a down-right ledge.
+ * Invariant: a node's cascade depth equals 1 + max cascade depth among
+ * children that still touch that padded parent edge (0 if none touch).
+ */
+function cascade(root: RectNode, offset: number): RectNode {
+  const heightRight = new Map<RectNode, number>();
+  const heightBottom = new Map<RectNode, number>();
+
+  root.eachAfter((node) => {
+    if (!node.children) {
+      heightRight.set(node, 0);
+      heightBottom.set(node, 0);
+      return;
+    }
+    heightRight.set(
+      node,
+      deepestTouchingChild(node.children, (c) => c.x1 === node.x1 - offset, heightRight),
+    );
+    heightBottom.set(
+      node,
+      deepestTouchingChild(node.children, (c) => c.y1 === node.y1 - offset, heightBottom),
+    );
+  });
+
+  root.eachBefore((node) => {
+    node.x1 -= 2 * offset * (heightRight.get(node) ?? 0);
+    node.y1 -= 2 * offset * (heightBottom.get(node) ?? 0);
+  });
+
+  return root;
+}
+
+/** 1 + max child cascade depth among children that touch the parent edge; else 0. */
+function deepestTouchingChild(
+  children: RectNode[],
+  touchesParentEdge: (child: RectNode) => boolean,
+  stepsOfChild: Map<RectNode, number>,
+): number {
+  let anyChildTouches = false;
+  let mostSteps = 0;
+  for (const child of children) {
+    if (!touchesParentEdge(child)) continue;
+    anyChildTouches = true;
+    mostSteps = Math.max(mostSteps, stepsOfChild.get(child) ?? 0);
+  }
+  return anyChildTouches ? 1 + mostSteps : 0;
+}
+
 /** Draw the cascaded treemap + dependency arrows up to `state.depth`. */
 export function drawTreemap(container: HTMLElement, state: State): void {
   const review = state.review;
@@ -113,17 +190,22 @@ export function drawTreemap(container: HTMLElement, state: State): void {
     .id((d) => d.folder)
     .parentId((d) => parentOf(d.folder))(rows)
     .sum((d) => d.files)
-    .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+    .sort(
+      (a, b) =>
+        (b.value ?? 0) - (a.value ?? 0) || a.data.folder.localeCompare(b.data.folder),
+    );
 
+  // Nested squarify first (outer pad === CASCADE_OFFSET), then cascade shrink.
   const layout = d3
     .treemap<LayoutRow>()
     .size([width, height])
-    .paddingTop(18)
-    .paddingInner(2)
-    .paddingOuter(3)
+    .paddingInner(1)
+    .paddingOuter(CASCADE_OFFSET)
+    .paddingTop((node) => (node.children ? LABEL_PAD : 0))
+    .round(true)
     .tile(d3.treemapSquarify);
 
-  const laidOut = layout(root);
+  const laidOut = cascade(layout(root), CASCADE_OFFSET);
   const nodes = laidOut
     .descendants()
     .filter((n) => n.data.folder !== "." && n.x1 > n.x0 && n.y1 > n.y0);
@@ -147,6 +229,7 @@ export function drawTreemap(container: HTMLElement, state: State): void {
 
   const defs = svg.append("defs");
   addHatchPattern(defs);
+  addCascadeShadow(defs);
   svg.node()?.append(arrowDefs());
 
   const rectLayer = svg.append("g").attr("class", "treemap-rects");
@@ -157,6 +240,7 @@ export function drawTreemap(container: HTMLElement, state: State): void {
     const folder = node.data.folder;
     const depth = depthOfFolder(folder);
     const hasChildren = (node.children?.length ?? 0) > 0;
+    // Boxes use post-cascade coords so dependency arrows stay aligned with the cards.
     const box: Box = {
       folder,
       depth,
@@ -196,6 +280,7 @@ export function drawTreemap(container: HTMLElement, state: State): void {
     const group = rectLayer
       .append("g")
       .attr("class", "treemap-node")
+      .attr("filter", hasChildren ? "url(#cascade-shadow)" : null)
       .style("cursor", "pointer")
       .on("click", (event: MouseEvent) => {
         event.stopPropagation();
