@@ -62,12 +62,13 @@ function styleForLink(
   link: FolderLink,
   minSteepness: number,
   selectedFolder: FolderPath | null,
+  showCycles: boolean,
 ): LinkStyle {
   if (selectedFolder !== null) {
     if (link.from === selectedFolder) return "out";
     if (link.to === selectedFolder) return "in";
   }
-  if (link.inCycle) return "cycle";
+  if (showCycles && link.inCycle) return "cycle";
   if (link.steepness > ROUNDING_NOISE && link.steepness >= minSteepness - ROUNDING_NOISE) {
     return "uphill";
   }
@@ -144,7 +145,7 @@ export function drawGraph(container: HTMLElement, state: State): void {
       efferent: metrics.efferent,
       fill: fillFor(badness(folder, metrics, state.colourBy, offence)),
       changed: folderWasChanged(folder, step.foldersChangedSinceStart),
-      inCycle: metrics.cycleId !== null,
+      inCycle: state.showCycles && metrics.cycleId !== null,
       selected: selectedFolder === folder,
       x: prev ? prev.x : width / 2,
       y: prev ? prev.y : height / 2,
@@ -166,7 +167,7 @@ export function drawGraph(container: HTMLElement, state: State): void {
     source: link.from,
     target: link.to,
     link,
-    style: styleForLink(link, state.minSteepness, selectedFolder),
+    style: styleForLink(link, state.minSteepness, selectedFolder, state.showCycles),
   }));
 
   const maxImports = Math.max(1, ...links.map((l) => l.link.imports));

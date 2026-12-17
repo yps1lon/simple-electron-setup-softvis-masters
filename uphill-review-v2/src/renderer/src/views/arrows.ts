@@ -193,9 +193,9 @@ export function arrowDefs(): SVGDefsElement {
 }
 
 /** Which colour class an arrow gets. Selection direction wins, then cycle, then uphill. */
-function kindOf(arrow: Arrow, minSteepness: number): "out" | "in" | "cycle" | "uphill" | "plain" {
+function kindOf(arrow: Arrow, minSteepness: number, showCycles: boolean): "out" | "in" | "cycle" | "uphill" | "plain" {
   if (arrow.direction !== "plain") return arrow.direction;
-  if (arrow.link.inCycle) return "cycle";
+  if (showCycles && arrow.link.inCycle) return "cycle";
   if (arrow.link.steepness > ROUNDING_NOISE && arrow.link.steepness >= minSteepness) return "uphill";
   return "plain";
 }
@@ -209,6 +209,7 @@ export function drawArrows(
   arrows: Arrow[],
   minSteepness: number,
   onSelectLink: (link: FolderLink) => void,
+  showCycles = true,
 ): void {
   layer.replaceChildren();
   const mostImports = Math.max(1, ...arrows.map((a) => a.link.imports));
@@ -217,7 +218,7 @@ export function drawArrows(
     const line = shorten(middleOf(arrow.source), middleOf(arrow.target), 14);
     const ends = { x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 };
     const width = 1.25 + (arrow.link.imports / mostImports) * 4;
-    const kind = kindOf(arrow, minSteepness);
+    const kind = kindOf(arrow, minSteepness, showCycles);
 
     if (arrow.story !== null) {
       layer.append(
@@ -247,7 +248,7 @@ export function drawArrows(
       (arrow.link.importsAdded > 0 ? ` (+${arrow.link.importsAdded} in this PR)` : "") +
       `\nsteepness ${arrow.link.steepness.toFixed(2)}` +
       (arrow.story ? `\nbecame uphill in this PR by ${arrow.story}` : "") +
-      (arrow.link.inCycle ? "\npart of a cycle" : "");
+      (showCycles && arrow.link.inCycle ? "\npart of a cycle" : "");
     hit.append(tip);
     hit.addEventListener("click", (event) => {
       event.stopPropagation();

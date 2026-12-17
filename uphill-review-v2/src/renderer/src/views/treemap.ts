@@ -95,6 +95,7 @@ export function drawTreemap(container: HTMLElement, state: State): void {
       changed: node.data.depth !== null && step.foldersChangedSinceStart.includes(node.data.folder),
       selected: selectedFolder !== null && node.data.folder === selectedFolder.folder && node.depth > 0,
       dimmed: narrowing && node.depth > 0 && !keepsFocus(toBox(node), selectedFolder, selectedLink, shown),
+      showCycles: state.showCycles,
       onPick: () => {
         if (node.depth === 0) {
           setState({ selection: null });
@@ -111,7 +112,7 @@ export function drawTreemap(container: HTMLElement, state: State): void {
   svg.append(layer);
   drawArrows(layer, shown, state.minSteepness, (link) => {
     setState({ selection: { kind: "link", from: link.from, to: link.to } });
-  });
+  }, state.showCycles);
   container.append(svg);
 }
 
@@ -259,13 +260,13 @@ function keepsFocus(box: Box, selected: Box | null, link: { from: FolderPath; to
 
 function drawCell(
   node: LaidOut,
-  options: { fill: string; metrics: FolderMetrics | null; changed: boolean; selected: boolean; dimmed: boolean; onPick: () => void },
+  options: { fill: string; metrics: FolderMetrics | null; changed: boolean; selected: boolean; dimmed: boolean; showCycles: boolean; onPick: () => void },
 ): SVGGElement {
   const width = Math.max(0, node.x1 - node.x0);
   const height = Math.max(0, node.y1 - node.y0);
   const group = svgEl("g", { class: options.dimmed ? "cell dim" : "cell" });
   const classes = ["cell-shape"];
-  if (options.metrics?.cycleId !== null && options.metrics?.cycleId !== undefined) classes.push("cycle");
+  if (options.showCycles && options.metrics?.cycleId !== null && options.metrics?.cycleId !== undefined) classes.push("cycle");
   if (options.changed) classes.push("changed");
   if (options.selected) classes.push("picked");
 
@@ -282,7 +283,7 @@ function drawCell(
     shape.setAttribute("tabindex", "0");
     shape.setAttribute("aria-label", labelOf(node));
     const title = svgEl("title");
-    title.textContent = tooltip(node, options.metrics);
+    title.textContent = tooltip(node, options.metrics, options.showCycles);
     shape.append(title);
     const pick = (event: Event) => {
       event.stopPropagation();
@@ -314,7 +315,7 @@ function labelOf(node: LaidOut): string {
   return node.data.name || "codebase";
 }
 
-function tooltip(node: LaidOut, metrics: FolderMetrics | null): string {
+function tooltip(node: LaidOut, metrics: FolderMetrics | null, showCycles: boolean): string {
   const name = node.data.folder === "" ? "codebase" : node.data.folder === "." ? "root" : node.data.folder;
   if (metrics === null) return name;
   const lines = [
@@ -322,7 +323,7 @@ function tooltip(node: LaidOut, metrics: FolderMetrics | null): string {
     `instability ${metrics.instability.toFixed(2)}`,
     `${metrics.files} files`,
   ];
-  if (metrics.cycleId !== null) lines.push("in a cycle");
+  if (showCycles && metrics.cycleId !== null) lines.push("in a cycle");
   return lines.join("\n");
 }
 

@@ -125,6 +125,11 @@ p {
   font-size: var(--text-lg);
 }
 
+#toggle-cycles[aria-pressed="true"] {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
 .field {
   display: inline-flex;
   align-items: center;
@@ -151,6 +156,15 @@ p {
 .slider input {
   width: 120px;
   accent-color: var(--red);
+}
+
+.slider.depth input {
+  accent-color: var(--text);
+}
+
+.slider output {
+  min-width: 2.5ch;
+  text-align: right;
 }
 
 .segmented {

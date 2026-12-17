@@ -26,6 +26,8 @@ export interface State {
   colourBy: ColourBy;
   /** Links less steep than this are not counted or drawn. */
   minSteepness: number;
+  /** Amber cycle outlines and arrows. The measured cycles stay either way. */
+  showCycles: boolean;
   selection: Selection;
 }
 
@@ -37,6 +39,7 @@ let state: State = {
   depth: 1,
   colourBy: "offence",
   minSteepness: 0.2,
+  showCycles: true,
   selection: null,
 };
 

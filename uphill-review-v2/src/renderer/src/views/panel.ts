@@ -109,7 +109,8 @@ function renderFolder(container: HTMLElement, step: Step, level: Level, folder: 
     "Semantic cohesion",
     metrics.semanticCohesion === null ? "stub (TODO)" : metrics.semanticCohesion.toFixed(2),
   );
-  addMetricRow(dl, "Cycle (ADP)", metrics.cycleId === null ? "none" : `#${metrics.cycleId + 1}`);
+  const cycle = metrics.cycleId === null ? null : folderLevel.cycles[metrics.cycleId];
+  addMetricRow(dl, "Cycle (ADP)", cycle ? cycle.join(", ") : "none");
   container.append(dl);
 
   const outgoing = folderLevel.links.filter((l) => l.from === folder);

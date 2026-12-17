@@ -22,10 +22,12 @@ const ui = {
   stepPrev: byId<HTMLButtonElement>("step-prev"),
   stepNext: byId<HTMLButtonElement>("step-next"),
   stepLabel: byId<HTMLSpanElement>("step-label"),
-  depth: byId<HTMLSelectElement>("depth"),
+  depth: byId<HTMLInputElement>("depth"),
+  depthValue: byId<HTMLOutputElement>("depth-value"),
   colourBy: byId<HTMLSelectElement>("colour-by"),
   minSteepness: byId<HTMLInputElement>("min-steepness"),
   minSteepnessValue: byId<HTMLOutputElement>("min-steepness-value"),
+  toggleCycles: byId<HTMLButtonElement>("toggle-cycles"),
   view: byId<HTMLDivElement>("view"),
   legend: byId<HTMLDivElement>("legend"),
   panel: byId<HTMLElement>("panel"),
@@ -75,8 +77,14 @@ ui.stepNext.addEventListener("click", () => {
   if (review) setState({ step: Math.min(review.steps.length - 1, step + 1) });
 });
 
-ui.depth.addEventListener("change", () => setState({ depth: Number(ui.depth.value), selection: null }));
+ui.depth.addEventListener("input", () => {
+  const depth = Number(ui.depth.value);
+  ui.depthValue.textContent = String(depth);
+  if (depth === getState().depth) return;
+  setState({ depth, selection: null });
+});
 ui.colourBy.addEventListener("change", () => setState({ colourBy: ui.colourBy.value as ColourBy }));
+ui.toggleCycles.addEventListener("click", () => setState({ showCycles: !getState().showCycles }));
 
 // Throttle slider redraws to at most once per animation frame so Both mode stays smooth.
 let sliderFrame: number | null = null;
@@ -109,15 +117,16 @@ window.addEventListener("resize", () => {
 /** Populate the compact bottom legend bar once. */
 function renderLegend(): void {
   ui.legend.replaceChildren();
-  const items: Array<[string, string]> = [
+  const items: Array<[string, string, string?]> = [
     ["swatch red", "Worse metric / uphill link"],
     ["swatch blue", "Changed in PR / outgoing selection"],
     ["swatch violet", "Incoming selection"],
-    ["swatch amber", "Cycle (ADP)"],
+    ["swatch amber", "Cycle (ADP)", "cycle"],
   ];
-  for (const [cls, text] of items) {
+  for (const [cls, text, key] of items) {
     const item = document.createElement("span");
     item.className = "legend-item";
+    if (key) item.dataset["legend"] = key;
     const swatch = document.createElement("i");
     swatch.className = cls;
     item.append(swatch, document.createTextNode(text));
@@ -176,15 +185,17 @@ function render(state: State): void {
       ? `${state.step}/${review.steps.length - 1} · ${step.commit.shortHash} ${step.commit.subject}`
       : `0/${review.steps.length - 1} · before the PR`;
 
-  const depthCount = review?.deepestDepth ?? 0;
-  if (ui.depth.options.length !== depthCount) {
-    ui.depth.replaceChildren(
-      ...Array.from({ length: depthCount }, (_, i) => new Option(String(i + 1), String(i + 1))),
-    );
-  }
-  ui.depth.value = String(state.depth);
+  const depthCount = Math.max(1, review?.deepestDepth ?? 1);
+  ui.depth.max = String(depthCount);
   ui.depth.disabled = !review;
+  ui.depth.value = String(review ? state.depth : 1);
+  ui.depthValue.textContent = review ? String(state.depth) : "—";
   ui.minSteepnessValue.textContent = state.minSteepness.toFixed(2);
+  ui.toggleCycles.setAttribute("aria-pressed", String(state.showCycles));
+  ui.toggleCycles.title = state.showCycles
+    ? "Hide cycle outlines and arrows"
+    : "Show cycle outlines and arrows";
+  ui.legend.querySelector<HTMLElement>("[data-legend='cycle']")?.toggleAttribute("hidden", !state.showCycles);
 
   renderViews(state);
   drawPanel(ui.panel, state);
