@@ -1,4 +1,4 @@
-import type { FolderLink, FolderPath, Level, Step } from "../../../shared/types";
+import type { FolderLink, FolderMetrics, FolderPath, Level, Step } from "../../../shared/types";
 import { currentLevel, currentStep, setState, type State } from "../state";
 
 /** Create a small DOM element with optional class and text. */
@@ -21,7 +21,7 @@ function addMetricRow(dl: HTMLDListElement, label: string, value: string): void 
 }
 
 /** Render clickable link rows (e.g. steepest uphill links or a folder's in/out links). */
-function renderLinkList(title: string, links: FolderLink[]): HTMLElement {
+function renderLinkList(title: string, links: FolderLink[], limit = 12): HTMLElement {
   const section = el("section", "panel-section");
   section.append(el("h3", "panel-heading", `${title} (${links.length})`));
 
@@ -31,7 +31,7 @@ function renderLinkList(title: string, links: FolderLink[]): HTMLElement {
   }
 
   const list = el("ul", "panel-list");
-  for (const link of links.slice(0, 12)) {
+  for (const link of links.slice(0, limit)) {
     const li = el("li");
     const button = el("button", "panel-item");
     button.type = "button";
@@ -49,6 +49,39 @@ function renderLinkList(title: string, links: FolderLink[]): HTMLElement {
   return section;
 }
 
+/** Render clickable folder rows ranked by lowest Relational Cohesion (H). */
+function renderCohesionList(
+  title: string,
+  entries: Array<{ folder: FolderPath; metrics: FolderMetrics }>,
+  threshold: number,
+  limit = 12,
+): HTMLElement {
+  const section = el("section", "panel-section");
+  section.append(el("h3", "panel-heading", `${title} (${entries.length})`));
+
+  if (entries.length === 0) {
+    section.append(el("p", "muted", `All folders meet H >= ${threshold.toFixed(2)}.`));
+    return section;
+  }
+
+  const list = el("ul", "panel-list");
+  for (const { folder, metrics } of entries.slice(0, limit)) {
+    const li = el("li");
+    const button = el("button", "panel-item");
+    button.type = "button";
+    const name = el("span", "mono", folder);
+    const badge = el("span", "tag red", metrics.relationalCohesion.toFixed(2));
+    button.append(name, badge);
+    button.addEventListener("click", () => {
+      setState({ selection: { kind: "folder", folder } });
+    });
+    li.append(button);
+    list.append(li);
+  }
+  section.append(list);
+  return section;
+}
+
 /** Render the PR summary when nothing is selected. */
 function renderSummary(container: HTMLElement, state: State, step: Step, level: Level): void {
   const review = state.review!;
@@ -56,20 +89,63 @@ function renderSummary(container: HTMLElement, state: State, step: Step, level: 
 
   const commitSteps = review.steps.slice(1);
   const agentCommits = commitSteps.filter((s) => s.commit?.authorClass === "agent").length;
-  const uphillLinks = level.links.filter(
-    (l) => l.steepness > 0 && l.steepness >= state.minSteepness,
-  );
 
   const dl = el("dl");
   addMetricRow(dl, "Base commit", review.baseCommit.slice(0, 7));
   addMetricRow(dl, "Commits shown", String(commitSteps.length));
   addMetricRow(dl, "Agent commits", String(agentCommits));
   addMetricRow(dl, `Folders (depth ${level.depth})`, String(Object.keys(level.folders).length));
-  addMetricRow(dl, `Uphill links (>= ${state.minSteepness.toFixed(2)})`, String(uphillLinks.length));
+
+  const hasH = state.colourBy === "cohesion" || state.colourBySecond === "cohesion";
+  const hasI = state.colourBy === "offence" || state.colourBySecond === "offence";
+  const threshold = state.cohesionThreshold;
+
+  const lowCohesion = hasH
+    ? Object.entries(level.folders)
+        .filter(([, metrics]) => metrics.relationalCohesion < threshold)
+        .map(([folder, metrics]) => ({ folder, metrics }))
+        .sort(
+          (a, b) =>
+            a.metrics.relationalCohesion - b.metrics.relationalCohesion ||
+            b.metrics.files - a.metrics.files ||
+            a.folder.localeCompare(b.folder),
+        )
+    : [];
+
+  const uphillLinks =
+    hasI || !hasH
+      ? level.links.filter((l) => l.steepness > 0 && l.steepness >= state.minSteepness)
+      : [];
+
+  if (hasH) {
+    addMetricRow(dl, `Low cohesion (H < ${threshold.toFixed(2)})`, String(lowCohesion.length));
+  }
+  if (hasI || !hasH) {
+    addMetricRow(
+      dl,
+      `Uphill links (>= ${state.minSteepness.toFixed(2)})`,
+      String(uphillLinks.length),
+    );
+  }
   addMetricRow(dl, "Changed folders", String(step.foldersChangedSinceStart.length));
   container.append(dl);
 
-  container.append(renderLinkList("Steepest uphill links", uphillLinks));
+  if (hasH && hasI) {
+    const cohSection = renderCohesionList("Lowest cohesion folders (H)", lowCohesion, threshold, 6);
+    const linkSection = renderLinkList("Steepest uphill links", uphillLinks, 6);
+    if (state.colourBy === "cohesion") {
+      container.append(cohSection, linkSection);
+    } else {
+      container.append(linkSection, cohSection);
+    }
+    return;
+  }
+
+  if (hasH) {
+    container.append(renderCohesionList("Lowest cohesion folders (H)", lowCohesion, threshold));
+  } else {
+    container.append(renderLinkList("Steepest uphill links", uphillLinks));
+  }
 }
 
 /** Find a folder's metrics at the current depth or its own depth. */
@@ -84,7 +160,13 @@ function findFolderMetrics(folder: FolderPath, step: Step, current: Level) {
 }
 
 /** Render details for one selected folder. */
-function renderFolder(container: HTMLElement, step: Step, level: Level, folder: FolderPath): void {
+function renderFolder(
+  container: HTMLElement,
+  state: State,
+  step: Step,
+  level: Level,
+  folder: FolderPath,
+): void {
   const found = findFolderMetrics(folder, step, level);
   container.append(el("h2", "mono", folder));
 
@@ -95,15 +177,16 @@ function renderFolder(container: HTMLElement, step: Step, level: Level, folder: 
 
   const { level: folderLevel, metrics } = found;
   const dl = el("dl");
-  addMetricRow(dl, "Files", String(metrics.files));
+  addMetricRow(dl, "Files (N)", String(metrics.files));
   addMetricRow(dl, "Instability (I)", metrics.instability.toFixed(2));
   addMetricRow(dl, "Afferent files (Ca)", String(metrics.afferent));
   addMetricRow(dl, "Efferent files (Ce)", String(metrics.efferent));
-  addMetricRow(
-    dl,
-    "Relational cohesion (H)",
-    metrics.relationalCohesion === 0 ? "stub (TODO)" : metrics.relationalCohesion.toFixed(2),
-  );
+  addMetricRow(dl, "Internal imports (R)", String(metrics.internalImports));
+  addMetricRow(dl, "Relational cohesion (H)", metrics.relationalCohesion.toFixed(2));
+  if (metrics.isolatedFiles !== undefined) {
+    const wired = Math.max(0, metrics.files - metrics.isolatedFiles);
+    addMetricRow(dl, "Wired / isolated files", `${wired} / ${metrics.isolatedFiles}`);
+  }
   addMetricRow(
     dl,
     "Semantic cohesion",
@@ -111,6 +194,32 @@ function renderFolder(container: HTMLElement, step: Step, level: Level, folder: 
   );
   addMetricRow(dl, "Cycle (ADP)", metrics.cycleId === null ? "none" : `#${metrics.cycleId + 1}`);
   container.append(dl);
+
+  // Inside-folder breakdown (Abdeen et al. 2014): surface files with 0 internal imports.
+  const isolatedExamples = metrics.isolatedExamples ?? [];
+  if ((metrics.isolatedFiles ?? 0) > 0 && isolatedExamples.length > 0) {
+    const isoSection = el("section", "panel-section");
+    isoSection.append(
+      el("h3", "panel-heading", `Isolated files (0 internal imports) (${metrics.isolatedFiles})`),
+    );
+    const list = el("ul", "panel-list");
+    const prefix = folder === "." ? "" : `${folder}/`;
+    for (const file of isolatedExamples) {
+      const li = el("li");
+      const btn = el("button", "panel-item");
+      btn.type = "button";
+      const rel = prefix && file.startsWith(prefix) ? file.slice(prefix.length) : file;
+      btn.append(el("span", "mono", rel), el("span", "tag", "isolated"));
+      btn.title = `Open ${file}`;
+      btn.addEventListener("click", () => {
+        if (state.repo) void window.uphill.openFile(state.repo, file);
+      });
+      li.append(btn);
+      list.append(li);
+    }
+    isoSection.append(list);
+    container.append(isoSection);
+  }
 
   const outgoing = folderLevel.links.filter((l) => l.from === folder);
   const incoming = folderLevel.links.filter((l) => l.to === folder);
@@ -150,7 +259,11 @@ function renderLink(
     "File imports",
     link.importsAdded > 0 ? `${link.imports} (+${link.importsAdded} in PR)` : String(link.imports),
   );
-  addMetricRow(dl, "Kind", link.kind);
+  addMetricRow(
+    dl,
+    "Dependency type",
+    link.kind === "parent-to-child" ? "Parent -> child (entrypoint/barrel)" : "Cross-module",
+  );
   container.append(dl);
 
   const section = el("section", "panel-section");
@@ -188,7 +301,7 @@ export function drawPanel(container: HTMLElement, state: State): void {
   if (state.selection === null) {
     renderSummary(container, state, step, level);
   } else if (state.selection.kind === "folder") {
-    renderFolder(container, step, level, state.selection.folder);
+    renderFolder(container, state, step, level, state.selection.folder);
   } else {
     renderLink(container, state, step, level, state.selection.from, state.selection.to);
   }

@@ -1,20 +1,100 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  shell,
+  utilityProcess,
+  type UtilityProcess,
+} from "electron";
 import { execFile } from "node:child_process";
 import * as path from "node:path";
-import type { DecisionInput } from "../shared/types";
-import { recordDecision, removeDecision, reviewChange } from "./engine/review";
+import type { DecisionInput, Review } from "../shared/types";
+import { recordDecision, removeDecision } from "./engine/review";
+import type { WorkerMessage } from "./review-worker";
 
-// The main process owns everything that touches disk or git. The renderer
-// only asks, through the five channels below (see src/preload/index.ts).
+// The main process owns everything that touches disk or git. Heavy git/AST
+// review work runs in an Electron utilityProcess (isolated Node child process)
+// so Electron's UI and Windows message loop never freeze during large replays.
+
+let activeReviewProcess: UtilityProcess | null = null;
+
+function stopActiveReview(): void {
+  if (activeReviewProcess) {
+    activeReviewProcess.kill();
+    activeReviewProcess = null;
+  }
+}
+
+function runReviewInUtilityProcess(
+  repo: string,
+  baseRef: string,
+  onProgress: (message: string) => void,
+): Promise<Review> {
+  stopActiveReview();
+
+  return new Promise((resolve, reject) => {
+    const workerPath = path.join(__dirname, "review-worker.js");
+    const child = utilityProcess.fork(workerPath, [], { stdio: "pipe" });
+    activeReviewProcess = child;
+    let settled = false;
+    let stderrText = "";
+
+    const finish = (cb: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (activeReviewProcess === child) activeReviewProcess = null;
+      cb();
+    };
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderrText += chunk.toString("utf8");
+      console.error("[review-worker]", chunk.toString("utf8"));
+    });
+
+    child.on("message", (msg: WorkerMessage) => {
+      if (msg.type === "progress") {
+        onProgress(msg.message);
+      } else if (msg.type === "done") {
+        finish(() => {
+          child.kill();
+          resolve(msg.review);
+        });
+      } else if (msg.type === "error") {
+        finish(() => {
+          child.kill();
+          reject(new Error(msg.message));
+        });
+      }
+    });
+
+    child.on("exit", (code) => {
+      finish(() => {
+        const detail = stderrText.trim();
+        reject(new Error(detail || (code === 0 ? "Review ended unexpectedly." : "Review cancelled.")));
+      });
+    });
+
+    child.postMessage({ repo, baseRef });
+  });
+}
 
 ipcMain.handle("pick-repo", async () => {
   const picked = await dialog.showOpenDialog({ properties: ["openDirectory"] });
   return picked.canceled ? null : picked.filePaths[0];
 });
 
-ipcMain.handle("review", (_event, repo: string, baseRef: string) => reviewChange({ repo, baseRef }));
+ipcMain.handle("review", (event, repo: string, baseRef: string) =>
+  runReviewInUtilityProcess(repo, baseRef, (message) => {
+    if (!event.sender.isDestroyed()) {
+      event.sender.send("review-progress", message);
+    }
+  }),
+);
 
-ipcMain.handle("record-decision", (_event, repo: string, input: DecisionInput) => recordDecision(repo, input));
+ipcMain.handle("record-decision", (_event, repo: string, input: DecisionInput) =>
+  recordDecision(repo, input),
+);
 
 ipcMain.handle("remove-decision", (_event, repo: string, from: string, to: string) =>
   removeDecision(repo, from, to),
@@ -66,4 +146,7 @@ app.whenReady().then(() => {
   });
 });
 
-app.on("window-all-closed", () => app.quit());
+app.on("window-all-closed", () => {
+  stopActiveReview();
+  app.quit();
+});

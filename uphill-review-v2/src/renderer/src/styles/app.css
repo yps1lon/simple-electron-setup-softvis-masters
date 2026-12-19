@@ -153,6 +153,60 @@ p {
   accent-color: var(--red);
 }
 
+.menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.btn.active {
+  background: var(--hover);
+  border-color: var(--text-muted);
+}
+
+.menu-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  min-width: 270px;
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.field[hidden],
+.menu-row[hidden],
+.menu-popover[hidden] {
+  display: none;
+}
+
+.menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.menu-row.checkbox {
+  justify-content: flex-start;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.menu-row.checkbox input[type="checkbox"] {
+  width: auto;
+  height: auto;
+  accent-color: var(--red);
+  cursor: pointer;
+}
+
 .segmented {
   display: inline-flex;
   border: 1px solid var(--border-strong);
@@ -213,7 +267,7 @@ p {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--border);
 }
@@ -232,11 +286,19 @@ p {
 
 .legend {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-4);
   padding: var(--space-2) var(--space-4);
   border-top: 1px solid var(--border);
   color: var(--text-muted);
   font-size: var(--text-xs);
+}
+
+.bivariate-grid {
+  display: block;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
 }
 
 .panel {
@@ -304,6 +366,12 @@ p {
   fill: var(--text-muted);
 }
 
+.view text.tile-metric {
+  fill: var(--text);
+  opacity: 0.72;
+  font: var(--text-xs) var(--font-mono);
+}
+
 /* --- dependency arrows (views/arrows.ts) ---------------------------------- */
 
 .arrow {
@@ -317,6 +385,10 @@ p {
   opacity: 0.55;
 }
 
+.arrow.flow {
+  opacity: 0.72;
+}
+
 .arrow.uphill {
   stroke: var(--red);
 }
@@ -326,15 +398,42 @@ p {
 }
 
 .arrow.out {
-  stroke: var(--blue);
+  stroke: var(--crimson);
+  opacity: 0.88;
 }
 
 .arrow.in {
-  stroke: var(--violet);
+  stroke: var(--green);
+  opacity: 0.88;
+}
+
+/* Dense bundled treemap views use translucent strands so overlap shows trunk density cleanly. */
+.treemap-arrows,
+.graph-links {
+  filter: drop-shadow(0 0 1.6px rgb(14 15 17 / 0.92));
+}
+
+.treemap-arrows.dense .arrow.flow,
+.treemap-arrows.dense .arrow.out,
+.treemap-arrows.dense .arrow.in {
+  opacity: 0.62;
+}
+
+/* Soften cross-folder I arrows in single-metric H mode until hovered/selected. */
+.treemap-arrows.cohesion-muted .arrow.flow,
+.treemap-arrows.cohesion-muted .arrow-count,
+.treemap-arrows.cohesion-muted .arrow-glow {
+  opacity: 0.22;
+}
+
+.arrow.dimmed,
+.treemap-arrows.dense .arrow.dimmed {
+  opacity: 0.06;
 }
 
 /* The PR made this link uphill: solid glow for a new import, dashed for drift. */
 .arrow-glow {
+  fill: none;
   stroke: #ffffff;
   stroke-linecap: round;
   opacity: 0.5;
@@ -345,7 +444,12 @@ p {
   stroke-dasharray: 6 5;
 }
 
+.arrow-glow.dimmed {
+  opacity: 0.06;
+}
+
 .arrow-hit {
+  fill: none;
   stroke: transparent;
   stroke-width: 12;
   cursor: pointer;
@@ -358,6 +462,10 @@ p {
   stroke-width: 3px;
 }
 
+.view text.arrow-count.flow {
+  fill: var(--text);
+}
+
 .view text.arrow-count.uphill {
   fill: var(--red);
 }
@@ -367,11 +475,15 @@ p {
 }
 
 .view text.arrow-count.out {
-  fill: var(--blue);
+  fill: var(--crimson);
 }
 
 .view text.arrow-count.in {
-  fill: var(--violet);
+  fill: var(--green);
+}
+
+.view text.arrow-count.dimmed {
+  opacity: 0.08;
 }
 
 /* --- split view ("both"), force graph, legend, and panel lists ------------ */
@@ -417,16 +529,32 @@ p {
   background: var(--red);
 }
 
+.swatch.crimson {
+  background: var(--crimson);
+}
+
+.swatch.green {
+  background: var(--green);
+}
+
 .swatch.blue {
   background: var(--blue);
 }
 
-.swatch.violet {
-  background: var(--violet);
-}
-
 .swatch.amber {
   background: var(--amber);
+}
+
+.swatch.bivariate-m1 {
+  background: #245b8f;
+}
+
+.swatch.bivariate-m2 {
+  background: #5b2f82;
+}
+
+.swatch.bivariate-both {
+  background: #8270bd;
 }
 
 .panel-section {

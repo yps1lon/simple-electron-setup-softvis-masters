@@ -48,13 +48,59 @@
               <option value="cohesion">Relational cohesion (H)</option>
               <option value="semantic">Semantic cohesion</option>
             </select>
+            <span>+</span>
+            <select id="colour-by-2" aria-label="Second metric for bivariate colouring">
+              <option value="none">None (single)</option>
+              <option value="offence">Offence (I)</option>
+              <option value="cohesion">Relational cohesion (H)</option>
+              <option value="semantic">Semantic cohesion</option>
+            </select>
           </label>
 
-          <label class="field slider">
+          <label class="field slider" id="steepness-field">
             <span>steeper than</span>
             <input id="min-steepness" type="range" min="0" max="1" step="0.05" value="0.2" />
             <output id="min-steepness-value" class="mono">0.20</output>
           </label>
+
+          <label class="field slider" id="cohesion-field" hidden>
+            <span>H below</span>
+            <input id="cohesion-threshold" type="range" min="0" max="3" step="0.1" value="1.5" />
+            <output id="cohesion-threshold-value" class="mono">1.50</output>
+          </label>
+
+          <div class="menu-wrap" id="display-menu-wrap">
+            <button
+              id="display-menu-btn"
+              class="btn"
+              type="button"
+              aria-expanded="false"
+              aria-controls="display-menu"
+            >
+              Display ▾
+            </button>
+            <div id="display-menu" class="menu-popover" hidden>
+              <label class="menu-row slider">
+                <span>Edge bundling (β)</span>
+                <input id="bundle-beta" type="range" min="0" max="1" step="0.05" value="0.85" />
+                <output id="bundle-beta-value" class="mono">0.85</output>
+              </label>
+              <label class="menu-row checkbox">
+                <input id="show-arrows" type="checkbox" checked />
+                <span>Show dependency arrows</span>
+              </label>
+              <label class="menu-row slider" id="menu-steepness-row" hidden>
+                <span>Arrow steepness (I)</span>
+                <input id="menu-steepness" type="range" min="0" max="1" step="0.05" value="0.2" />
+                <output id="menu-steepness-value" class="mono">0.20</output>
+              </label>
+              <label class="menu-row slider" id="menu-cohesion-row">
+                <span>Cohesion (H below)</span>
+                <input id="menu-cohesion" type="range" min="0" max="3" step="0.1" value="1.5" />
+                <output id="menu-cohesion-value" class="mono">1.50</output>
+              </label>
+            </div>
+          </div>
         </div>
 
         <div id="view" class="view"></div>

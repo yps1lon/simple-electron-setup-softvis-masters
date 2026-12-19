@@ -101,10 +101,38 @@ export function measureLevel(
       a.to.localeCompare(b.to),
   );
 
+  // Track files per folder and which files participate in >= 1 internal import (Abdeen 2014).
+  const filesByFolder = new Map<FolderPath, string[]>();
+  for (const file of snapshot.files) {
+    const folder = folderAt(file, depth);
+    let list = filesByFolder.get(folder);
+    if (!list) {
+      list = [];
+      filesByFolder.set(folder, list);
+    }
+    list.push(file);
+  }
+  const wiredFilesByFolder = new Map<FolderPath, Set<string>>();
+  for (const edge of snapshot.edges) {
+    if (edge.from === edge.to) continue;
+    const from = folderAt(edge.from, depth);
+    const to = folderAt(edge.to, depth);
+    if (from !== to) continue;
+    let wired = wiredFilesByFolder.get(from);
+    if (!wired) {
+      wired = new Set();
+      wiredFilesByFolder.set(from, wired);
+    }
+    wired.add(edge.from);
+    wired.add(edge.to);
+  }
+
   const folders: Record<FolderPath, FolderMetrics> = {};
   for (const folder of folderNames) {
     const inst = instabilityMap.get(folder)!;
     const coh = cohesionMap.get(folder) ?? { internalImports: 0, relationalCohesion: 0 };
+    const wired = wiredFilesByFolder.get(folder);
+    const isolated = (filesByFolder.get(folder) ?? []).filter((f) => !wired?.has(f)).sort();
     folders[folder] = {
       files: inst.files,
       afferent: inst.afferent,
@@ -112,6 +140,8 @@ export function measureLevel(
       instability: inst.instability,
       internalImports: coh.internalImports,
       relationalCohesion: coh.relationalCohesion,
+      isolatedFiles: isolated.length,
+      isolatedExamples: isolated.slice(0, 12),
       semanticCohesion: semanticMap.get(folder) ?? null,
       cycleId: cycleIdByFolder.get(folder) ?? null,
     };

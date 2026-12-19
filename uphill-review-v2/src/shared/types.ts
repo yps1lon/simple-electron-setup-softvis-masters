@@ -71,6 +71,10 @@ export interface FolderMetrics {
   internalImports: number;
   /** H = (R + 1) / N. Is the folder wired together? */
   relationalCohesion: number;
+  /** Count of files in this folder with 0 internal same-folder imports (Abdeen 2014). */
+  isolatedFiles?: number;
+  /** Up to 12 example isolated file paths inside this folder for click-to-open inspection. */
+  isolatedExamples?: string[];
 
   /**
    * Mean cosine similarity of each file's name vector to the folder's
@@ -96,8 +100,8 @@ export interface FolderLink {
   importsAdded: number;
   /** True when both ends are in the same cycle. */
   inCycle: boolean;
-  /** "into-subfolder" when `to` is inside `from` (an index re-exporting its subfolder). */
-  kind: "sideways" | "into-subfolder";
+  /** "parent-to-child" when `to` is inside `from` (an entrypoint or barrel re-exporting its subfolder). */
+  kind: "cross-module" | "parent-to-child";
   /** Up to five file imports behind the link, so it can be checked by hand. */
   examples: FileEdge[];
 }
@@ -173,6 +177,7 @@ export interface DecisionInput {
 export interface UphillApi {
   pickRepo(): Promise<string | null>;
   review(repo: string, baseRef: string): Promise<Review>;
+  onReviewProgress(listener: (message: string) => void): () => void;
   recordDecision(repo: string, input: DecisionInput): Promise<DecisionRecord[]>;
   removeDecision(repo: string, from: FolderPath, to: FolderPath): Promise<DecisionRecord[]>;
   openFile(repo: string, file: string): Promise<void>;

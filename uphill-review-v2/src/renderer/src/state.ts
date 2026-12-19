@@ -24,8 +24,16 @@ export interface State {
   /** 1..review.deepestDepth. */
   depth: number;
   colourBy: ColourBy;
+  /** Optional second metric for 3x3 bivariate choropleth colouring (null = single metric). */
+  colourBySecond: ColourBy | null;
   /** Links less steep than this are not counted or drawn. */
   minSteepness: number;
+  /** Relational cohesion H below this threshold counts as weakly wired. */
+  cohesionThreshold: number;
+  /** Holten (2006) hierarchical edge bundling strength (0 = straight, 1 = tightest). */
+  bundleBeta: number;
+  /** Whether cross-folder dependency arrows/links are shown in overview. */
+  showArrows: boolean;
   selection: Selection;
 }
 
@@ -36,7 +44,11 @@ let state: State = {
   step: 0,
   depth: 1,
   colourBy: "offence",
+  colourBySecond: null,
   minSteepness: 0.2,
+  cohesionThreshold: 1.5,
+  bundleBeta: 0.85,
+  showArrows: true,
   selection: null,
 };
 

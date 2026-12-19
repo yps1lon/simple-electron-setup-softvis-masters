@@ -2,10 +2,11 @@
  * Design tokens: the only place colours, type and spacing are defined.
  * Dark analyst tool: quiet greys, numbers in monospace, and colour only
  * where it means something:
- *   red   = worse (uphill offence, weak cohesion)
- *   amber = cycle (ADP)
- *   blue  = selection, "changed in this PR", what a selected folder imports
- *   violet = what depends on a selected folder
+ *   red     = worse in single-metric mode (deepened so crimson arrows stay readable)
+ *   amber   = cycle (ADP)
+ *   crimson = outgoing imports (leaving a folder)
+ *   green   = incoming imports (entering a folder)
+ *   blue    = changed in this PR / busy status
  * colour.ts repeats the hex values that d3 needs; keep the two in step.
  */
 :root {
@@ -22,13 +23,14 @@
   --text-muted: #8b9099;
   --text-faint: #5c626b;
 
-  --red: #e5484d;
-  --red-soft: rgb(229 72 77 / 0.16);
+  --red: #9e2f36;
+  --red-soft: rgb(158 47 54 / 0.18);
   --amber: #f5a524;
   --amber-soft: rgb(245 165 36 / 0.16);
-  --blue: #4c8dff;
-  --blue-soft: rgb(76 141 255 / 0.18);
-  --violet: #a78bfa;
+  --blue: #38bdf8;
+  --blue-soft: rgb(56 189 248 / 0.18);
+  --crimson: #ff5277;
+  --green: #4ade80;
 
   --font-ui: "Inter", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;

@@ -1,7 +1,7 @@
 import * as d3 from "d3";
-import type { FolderMetrics, FolderPath, Level } from "../../../shared/types";
-import { badness, COLOUR, fillFor, offenceByFolder } from "../colour";
-import { currentStep, setState, type State } from "../state";
+import type { FolderPath } from "../../../shared/types";
+import { COLOUR, describeBivariate, fillForSelection, offenceByFolder } from "../colour";
+import { currentLevel, currentStep, setState, type State } from "../state";
 import { arrowDefs, chooseArrowsToShow, drawArrows, everyArrow, type Box } from "./arrows";
 import { placeholder } from "./placeholder";
 
@@ -66,18 +66,6 @@ function rowsAtDepth(rows: LayoutRow[], maxDepth: number): LayoutRow[] {
 function folderWasChanged(folder: FolderPath, changedFolders: FolderPath[]): boolean {
   if (folder === ".") return changedFolders.includes(".");
   return changedFolders.some((c) => c === folder || c.startsWith(folder + "/"));
-}
-
-/** Look up a folder's metrics at its own depth (clamped to available levels). */
-function metricsForFolder(
-  folder: FolderPath,
-  levels: Level[],
-): { level: Level; metrics: FolderMetrics } | null {
-  const depth = Math.max(1, depthOfFolder(folder));
-  const level = levels[Math.min(depth, levels.length) - 1];
-  if (!level) return null;
-  const metrics = level.folders[folder];
-  return metrics ? { level, metrics } : null;
 }
 
 /** Append the diagonal hatch pattern used when a metric is null. */
@@ -210,13 +198,11 @@ export function drawTreemap(container: HTMLElement, state: State): void {
     .descendants()
     .filter((n) => n.data.folder !== "." && n.x1 > n.x0 && n.y1 > n.y0);
 
-  // Precompute normalized offence maps per level up to state.depth.
-  const offenceByDepth = new Map<number, Map<FolderPath, number>>();
-  for (const level of step.levels) {
-    if (level.depth <= state.depth) {
-      offenceByDepth.set(level.depth, offenceByFolder(level, state.minSteepness));
-    }
-  }
+  // Score every card at the active state.depth so tile colours match the arrows, Graph, and panel 1-to-1.
+  const activeLevel = currentLevel(state);
+  const offence = activeLevel
+    ? offenceByFolder(activeLevel, state.minSteepness)
+    : new Map<FolderPath, number>();
 
   const selectedFolderPath = state.selection?.kind === "folder" ? state.selection.folder : null;
 
@@ -233,8 +219,20 @@ export function drawTreemap(container: HTMLElement, state: State): void {
   svg.node()?.append(arrowDefs());
 
   const rectLayer = svg.append("g").attr("class", "treemap-rects");
-  const boxes: Box[] = [];
   const boxByFolder = new Map<FolderPath, Box>();
+  // Register the root box so top-level folders can bundle through the root center.
+  boxByFolder.set(".", {
+    folder: ".",
+    depth: 0,
+    x0: laidOut.x0,
+    y0: laidOut.y0,
+    x1: laidOut.x1,
+    y1: laidOut.y1,
+    hasChildren: true,
+  });
+
+  // Populated after drawArrows; allows instant hover highlighting without redrawing.
+  let highlightFolder: (box: Box | null) => void = () => {};
 
   for (const node of nodes) {
     const folder = node.data.folder;
@@ -250,24 +248,23 @@ export function drawTreemap(container: HTMLElement, state: State): void {
       y1: node.y1,
       hasChildren,
     };
-    boxes.push(box);
     boxByFolder.set(folder, box);
 
-    const found = metricsForFolder(folder, step.levels);
-    const fill = found
-      ? fillFor(
-          badness(
-            folder,
-            found.metrics,
-            state.colourBy,
-            offenceByDepth.get(found.level.depth) ?? new Map(),
-          ),
+    const metrics = activeLevel?.folders[folder] ?? null;
+    const fill = metrics
+      ? fillForSelection(
+          folder,
+          metrics,
+          state.colourBy,
+          state.colourBySecond,
+          offence,
+          state.cohesionThreshold,
         )
       : COLOUR.surface;
 
     const isSelected = selectedFolderPath === folder;
     const isChanged = folderWasChanged(folder, step.foldersChangedSinceStart);
-    const inCycle = found?.metrics.cycleId !== null && found !== null;
+    const inCycle = metrics !== null && metrics.cycleId !== null;
 
     const stroke = isSelected
       ? "#ffffff"
@@ -282,6 +279,12 @@ export function drawTreemap(container: HTMLElement, state: State): void {
       .attr("class", "treemap-node")
       .attr("filter", hasChildren ? "url(#cascade-shadow)" : null)
       .style("cursor", "pointer")
+      .on("mouseenter", () => {
+        if (state.selection === null) highlightFolder(box);
+      })
+      .on("mouseleave", () => {
+        if (state.selection === null) highlightFolder(null);
+      })
       .on("click", (event: MouseEvent) => {
         event.stopPropagation();
         setState({ selection: { kind: "folder", folder } });
@@ -299,9 +302,15 @@ export function drawTreemap(container: HTMLElement, state: State): void {
       .attr("stroke-width", isSelected ? 2.2 : isChanged || inCycle ? 1.5 : 1)
       .attr("stroke-dasharray", inCycle && !isSelected ? "4 3" : null);
 
-    const tipText = found
-      ? `${folder}\n${found.metrics.files} files\nI = ${found.metrics.instability.toFixed(2)} (Ca=${found.metrics.afferent}, Ce=${found.metrics.efferent})`
-      : folder;
+    const bivariateNote =
+      metrics && state.colourBySecond !== null && state.colourBySecond !== state.colourBy
+        ? `\n${describeBivariate(folder, metrics, state.colourBy, state.colourBySecond, offence, state.cohesionThreshold)}`
+        : "";
+    const isolatedNote =
+      metrics && metrics.isolatedFiles !== undefined ? `, ${metrics.isolatedFiles} isolated` : "";
+    const tipText = metrics
+      ? `${folder}\n${metrics.files} files\nI = ${metrics.instability.toFixed(2)} (Ca=${metrics.afferent}, Ce=${metrics.efferent})\nH = ${metrics.relationalCohesion.toFixed(2)} (R=${metrics.internalImports}, N=${metrics.files}${isolatedNote})${bivariateNote}`
+      : `${folder} (container)`;
     group.append("title").text(tipText);
 
     const boxW = node.x1 - node.x0;
@@ -316,6 +325,27 @@ export function drawTreemap(container: HTMLElement, state: State): void {
         .attr("x", node.x0 + 5)
         .attr("y", node.y0 + 13)
         .text(trimmed);
+
+      const showingCohesion = state.colourBy === "cohesion" || state.colourBySecond === "cohesion";
+      if (showingCohesion && metrics && !hasChildren && boxW >= 56 && boxH >= 32) {
+        const fullReadout = `H ${metrics.relationalCohesion.toFixed(2)} · ${metrics.internalImports}/${metrics.files}`;
+        const shortReadout = `H ${metrics.relationalCohesion.toFixed(2)}`;
+        const maxMonoChars = Math.floor((boxW - 10) / 7.6);
+        const readoutFit =
+          fullReadout.length <= maxMonoChars
+            ? fullReadout
+            : shortReadout.length <= maxMonoChars
+              ? shortReadout
+              : null;
+        if (readoutFit !== null) {
+          group
+            .append("text")
+            .attr("class", "tile-metric")
+            .attr("x", node.x0 + 5)
+            .attr("y", node.y0 + 26)
+            .text(readoutFit);
+        }
+      }
     }
   }
 
@@ -323,21 +353,38 @@ export function drawTreemap(container: HTMLElement, state: State): void {
   const arrowLayer = svg.append("g").attr("class", "treemap-arrows").node();
   if (arrowLayer) {
     const boxFor = (folder: FolderPath): Box | undefined => boxByFolder.get(folder);
-    const allArrows = everyArrow(boxes, step, boxFor, state.minSteepness);
+    const allArrows = everyArrow(step, state.depth, boxFor, state.minSteepness);
     const selectedFolderBox = selectedFolderPath ? (boxByFolder.get(selectedFolderPath) ?? null) : null;
     const selectedLink =
       state.selection?.kind === "link"
         ? { from: state.selection.from, to: state.selection.to }
         : null;
 
-    const shown = chooseArrowsToShow(allArrows, {
-      minSteepness: state.minSteepness,
-      selectedFolder: selectedFolderBox,
-      selectedLink,
-    });
+    const shown =
+      !state.showArrows && selectedFolderBox === null && selectedLink === null
+        ? []
+        : chooseArrowsToShow(allArrows, {
+            minSteepness: state.minSteepness,
+            selectedFolder: selectedFolderBox,
+            selectedLink,
+          });
 
-    drawArrows(arrowLayer, shown, state.minSteepness, (link) => {
-      setState({ selection: { kind: "link", from: link.from, to: link.to } });
-    });
+    const muteForCohesion =
+      state.colourBy === "cohesion" && state.colourBySecond === null && state.selection === null;
+    arrowLayer.classList.toggle("cohesion-muted", muteForCohesion);
+
+    const controller = drawArrows(
+      arrowLayer,
+      shown,
+      boxByFolder,
+      (link) => {
+        setState({ selection: { kind: "link", from: link.from, to: link.to } });
+      },
+      state.bundleBeta,
+    );
+    highlightFolder = (box) => {
+      if (muteForCohesion) arrowLayer.classList.toggle("cohesion-muted", box === null);
+      controller.highlightFolder(box);
+    };
   }
 }

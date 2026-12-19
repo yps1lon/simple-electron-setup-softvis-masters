@@ -29,10 +29,10 @@ export function linkKey(from: FolderPath, to: FolderPath): string {
 }
 
 /**
- * A folder importing its own subfolder (an index file re-exporting it) is
- * uphill almost by construction, so the views keep it apart from sideways
- * links. In the ten-codebase replay 45% of new uphill links were this kind.
+ * A parent folder importing its own subfolder (an entrypoint or barrel file) is
+ * uphill almost by construction, so we distinguish it from cross-module links.
+ * In the ten-codebase replay 45% of new uphill links were parent-to-child.
  */
-export function linkKind(from: FolderPath, to: FolderPath): "sideways" | "into-subfolder" {
-  return from === "." || to.startsWith(from + "/") ? "into-subfolder" : "sideways";
+export function linkKind(from: FolderPath, to: FolderPath): "cross-module" | "parent-to-child" {
+  return from === "." || to.startsWith(from + "/") ? "parent-to-child" : "cross-module";
 }

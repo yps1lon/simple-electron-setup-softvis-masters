@@ -1,6 +1,6 @@
 import * as d3 from "d3";
 import type { FolderLink, FolderPath } from "../../../shared/types";
-import { badness, COLOUR, fillFor, offenceByFolder } from "../colour";
+import { COLOUR, describeBivariate, fillForSelection, offenceByFolder } from "../colour";
 import { currentLevel, currentStep, setState, type State } from "../state";
 import { arrowDefs } from "./arrows";
 import { placeholder } from "./placeholder";
@@ -13,19 +13,24 @@ interface GraphNode extends d3.SimulationNodeDatum {
   instability: number;
   afferent: number;
   efferent: number;
+  internalImports: number;
+  relationalCohesion: number;
+  isolatedFiles?: number;
   fill: string;
   changed: boolean;
   inCycle: boolean;
   selected: boolean;
+  bivariateNote: string;
 }
 
-type LinkStyle = "out" | "in" | "cycle" | "uphill" | "plain";
+type LinkStyle = "out" | "in" | "cycle" | "flow";
 
 interface GraphLink extends d3.SimulationLinkDatum<GraphNode> {
   source: string | GraphNode;
   target: string | GraphNode;
   link: FolderLink;
   style: LinkStyle;
+  gradId: string;
 }
 
 const ROUNDING_NOISE = 1e-9;
@@ -57,21 +62,14 @@ function radiusForFiles(files: number): number {
   return Math.max(7, Math.min(28, 5 + Math.sqrt(files) * 2.4));
 }
 
-/** Pick visual link colour class matching arrows.ts semantics. */
-function styleForLink(
-  link: FolderLink,
-  minSteepness: number,
-  selectedFolder: FolderPath | null,
-): LinkStyle {
+/** Pick visual link style: solid out/in when a folder is selected, else cycle or directional flow gradient. */
+function styleForLink(link: FolderLink, selectedFolder: FolderPath | null): LinkStyle {
   if (selectedFolder !== null) {
     if (link.from === selectedFolder) return "out";
     if (link.to === selectedFolder) return "in";
   }
   if (link.inCycle) return "cycle";
-  if (link.steepness > ROUNDING_NOISE && link.steepness >= minSteepness - ROUNDING_NOISE) {
-    return "uphill";
-  }
-  return "plain";
+  return "flow";
 }
 
 /** True when any changed folder is equal to or nested inside `folder`. */
@@ -102,17 +100,34 @@ function linkEndpoints(d: GraphLink) {
   };
 }
 
-/** Write coordinates directly to an SVG <line> without allocating a D3 selection. */
-function setLineCoords(el: SVGLineElement, p: { x1: number; y1: number; x2: number; y2: number }): void {
+/** Write line/gradient endpoints directly without allocating a D3 selection. */
+function setLineCoords(
+  el: SVGLineElement | SVGLinearGradientElement,
+  p: { x1: number; y1: number; x2: number; y2: number },
+): void {
   el.setAttribute("x1", String(p.x1));
   el.setAttribute("y1", String(p.y1));
   el.setAttribute("x2", String(p.x2));
   el.setAttribute("y2", String(p.y2));
 }
 
+/** Apply solid or gradient directional styling to one graph link element. */
+function applyLinkStyle(el: SVGLineElement, style: LinkStyle, gradId: string, dimmed: boolean): void {
+  const dimClass = dimmed ? " dimmed" : "";
+  el.setAttribute("class", `arrow ${style} graph-link${dimClass}`);
+  if (style === "flow") {
+    el.setAttribute("stroke", `url(#${gradId})`);
+    el.setAttribute("marker-end", "url(#arrow-in)");
+  } else {
+    el.removeAttribute("stroke");
+    el.setAttribute("marker-end", `url(#arrow-${style})`);
+  }
+}
+
 /**
  * Draw an interactive D3 Force-Directed Graph of folders and dependencies at `state.depth`.
- * Pattern based on Observable @d3/force-directed-graph-component (forceLink + forceManyBody + forceX/forceY).
+ * Links stay straight (bundling is treemap-only) and use teal (outgoing) -> violet (incoming)
+ * gradients in overview, switching to solid teal/violet on folder hover or click.
  */
 export function drawGraph(container: HTMLElement, state: State): void {
   stopGraph(container);
@@ -142,31 +157,49 @@ export function drawGraph(container: HTMLElement, state: State): void {
       instability: metrics.instability,
       afferent: metrics.afferent,
       efferent: metrics.efferent,
-      fill: fillFor(badness(folder, metrics, state.colourBy, offence)),
+      internalImports: metrics.internalImports,
+      relationalCohesion: metrics.relationalCohesion,
+      isolatedFiles: metrics.isolatedFiles,
+      fill: fillForSelection(
+        folder,
+        metrics,
+        state.colourBy,
+        state.colourBySecond,
+        offence,
+        state.cohesionThreshold,
+      ),
       changed: folderWasChanged(folder, step.foldersChangedSinceStart),
       inCycle: metrics.cycleId !== null,
       selected: selectedFolder === folder,
+      bivariateNote:
+        state.colourBySecond !== null && state.colourBySecond !== state.colourBy
+          ? `\n${describeBivariate(folder, metrics, state.colourBy, state.colourBySecond, offence, state.cohesionThreshold)}`
+          : "",
       x: prev ? prev.x : width / 2,
       y: prev ? prev.y : height / 2,
     };
   });
 
   const nodeIds = new Set(nodes.map((n) => n.id));
-  const visibleLinks = level.links.filter((link) => {
-    if (!nodeIds.has(link.from) || !nodeIds.has(link.to)) return false;
-    if (selectedLink) return link.from === selectedLink.from && link.to === selectedLink.to;
-    if (selectedFolder) return link.from === selectedFolder || link.to === selectedFolder;
-    if (state.minSteepness > 0) {
-      return link.steepness >= state.minSteepness - ROUNDING_NOISE;
-    }
-    return true;
-  });
+  const visibleLinks =
+    !state.showArrows && !selectedFolder && !selectedLink
+      ? []
+      : level.links.filter((link) => {
+          if (!nodeIds.has(link.from) || !nodeIds.has(link.to)) return false;
+          if (selectedLink) return link.from === selectedLink.from && link.to === selectedLink.to;
+          if (selectedFolder) return link.from === selectedFolder || link.to === selectedFolder;
+          if (state.minSteepness > 0) {
+            return link.steepness >= state.minSteepness - ROUNDING_NOISE;
+          }
+          return true;
+        });
 
-  const links: GraphLink[] = visibleLinks.map((link) => ({
+  const links: GraphLink[] = visibleLinks.map((link, i) => ({
     source: link.from,
     target: link.to,
     link,
-    style: styleForLink(link, state.minSteepness, selectedFolder),
+    style: styleForLink(link, selectedFolder),
+    gradId: `fg-grad-${i}`,
   }));
 
   const maxImports = Math.max(1, ...links.map((l) => l.link.imports));
@@ -180,6 +213,26 @@ export function drawGraph(container: HTMLElement, state: State): void {
 
   svg.node()?.append(arrowDefs());
 
+  // Ensure #hatch exists even when viewing Force-Directed Graph solo.
+  const hatchPattern = svg
+    .append("defs")
+    .append("pattern")
+    .attr("id", "hatch")
+    .attr("width", 6)
+    .attr("height", 6)
+    .attr("patternUnits", "userSpaceOnUse")
+    .attr("patternTransform", "rotate(45)");
+  hatchPattern.append("rect").attr("width", 6).attr("height", 6).attr("fill", COLOUR.surface);
+  hatchPattern
+    .append("line")
+    .attr("x1", 0)
+    .attr("y1", 0)
+    .attr("x2", 0)
+    .attr("y2", 6)
+    .attr("stroke", COLOUR.muted)
+    .attr("stroke-opacity", 0.35)
+    .attr("stroke-width", 2);
+
   const zoomLayer = svg.append("g");
   svg.call(
     d3
@@ -190,15 +243,25 @@ export function drawGraph(container: HTMLElement, state: State): void {
       }),
   );
 
+  // Per-link directional gradients in zoomLayer coordinate space so zoom/pan keeps them aligned.
+  const gradDefs = zoomLayer.append("defs");
+  const grads = gradDefs
+    .selectAll<SVGLinearGradientElement, GraphLink>("linearGradient")
+    .data(links)
+    .join("linearGradient")
+    .attr("id", (d) => d.gradId)
+    .attr("gradientUnits", "userSpaceOnUse");
+
+  grads.append("stop").attr("offset", "0%").attr("stop-color", COLOUR.crimson);
+  grads.append("stop").attr("offset", "100%").attr("stop-color", COLOUR.green);
+
   // Links layer
   const linkGroup = zoomLayer.append("g").attr("class", "graph-links");
   const linkLines = linkGroup
     .selectAll<SVGLineElement, GraphLink>("line.graph-link")
     .data(links)
     .join("line")
-    .attr("class", (d) => `arrow ${d.style} graph-link`)
-    .attr("stroke-width", (d) => 1.25 + (d.link.imports / maxImports) * 4)
-    .attr("marker-end", (d) => `url(#arrow-${d.style})`);
+    .attr("stroke-width", (d) => 1.25 + (d.link.imports / maxImports) * 4);
 
   const linkHits = linkGroup
     .selectAll<SVGLineElement, GraphLink>("line.arrow-hit")
@@ -220,6 +283,33 @@ export function drawGraph(container: HTMLElement, state: State): void {
         `\nsteepness ${d.link.steepness.toFixed(2)}`,
     );
 
+  const lineEls = linkLines.nodes();
+  const hitEls = linkHits.nodes();
+  const gradEls = grads.nodes();
+
+  for (let i = 0; i < links.length; i++) {
+    applyLinkStyle(lineEls[i], links[i].style, links[i].gradId, false);
+  }
+
+  const highlightNode = (folderId: FolderPath | null): void => {
+    if (folderId === null) {
+      for (let i = 0; i < links.length; i++) {
+        applyLinkStyle(lineEls[i], links[i].style, links[i].gradId, false);
+      }
+      return;
+    }
+    for (let i = 0; i < links.length; i++) {
+      const link = links[i].link;
+      if (link.from === folderId) {
+        applyLinkStyle(lineEls[i], "out", links[i].gradId, false);
+      } else if (link.to === folderId) {
+        applyLinkStyle(lineEls[i], "in", links[i].gradId, false);
+      } else {
+        applyLinkStyle(lineEls[i], links[i].style, links[i].gradId, true);
+      }
+    }
+  };
+
   // Nodes layer
   const nodeGroups = zoomLayer
     .append("g")
@@ -228,6 +318,12 @@ export function drawGraph(container: HTMLElement, state: State): void {
     .data(nodes, (d) => d.id)
     .join("g")
     .style("cursor", "grab")
+    .on("mouseenter", (_event: MouseEvent, d: GraphNode) => {
+      if (selectedFolder === null && selectedLink === null) highlightNode(d.id);
+    })
+    .on("mouseleave", () => {
+      if (selectedFolder === null && selectedLink === null) highlightNode(null);
+    })
     .on("click", (event: MouseEvent, d: GraphNode) => {
       event.stopPropagation();
       setState({ selection: { kind: "folder", folder: d.id } });
@@ -254,7 +350,7 @@ export function drawGraph(container: HTMLElement, state: State): void {
     .append("title")
     .text(
       (d) =>
-        `${d.id}\n${d.files} files\nI = ${d.instability.toFixed(2)} (Ca=${d.afferent}, Ce=${d.efferent})`,
+        `${d.id}\n${d.files} files\nI = ${d.instability.toFixed(2)} (Ca=${d.afferent}, Ce=${d.efferent})\nH = ${d.relationalCohesion.toFixed(2)} (R=${d.internalImports}, N=${d.files}${d.isolatedFiles !== undefined ? `, ${d.isolatedFiles} isolated` : ""})${d.bivariateNote}`,
     );
 
   // Force simulation: forceX + forceY keep disconnected folders inside the viewport.
@@ -275,9 +371,6 @@ export function drawGraph(container: HTMLElement, state: State): void {
 
   activeSimulations.set(container, simulation);
 
-  // Cache raw DOM elements once so ticks use direct setAttribute with zero per-frame allocations.
-  const lineEls = linkLines.nodes();
-  const hitEls = linkHits.nodes();
   const nodeEls = nodeGroups.nodes();
 
   const paintPositions = (): void => {
@@ -285,6 +378,7 @@ export function drawGraph(container: HTMLElement, state: State): void {
       const p = linkEndpoints(links[i]);
       setLineCoords(lineEls[i], p);
       setLineCoords(hitEls[i], p);
+      setLineCoords(gradEls[i], p);
     }
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];

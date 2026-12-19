@@ -27,6 +27,8 @@ export interface ReviewOptions {
   repo: string;
   /** Branch, tag, or commit the PR goes into, e.g. "main" or "HEAD~1". */
   baseRef: string;
+  /** Optional progress callback streamed to the UI when running on a worker thread. */
+  onProgress?: (message: string) => void;
 }
 
 const MAX_COMMITS = 40;
@@ -46,7 +48,8 @@ function sampleCommits(commits: string[], max: number): { kept: string[]; skippe
 
 /** Build the full architectural review for commits between `baseRef` and `HEAD`. */
 export function reviewChange(options: ReviewOptions): Review {
-  const { repo, baseRef } = options;
+  const { repo, baseRef, onProgress } = options;
+  onProgress?.("Resolving git history...");
   const headCommit = resolveCommit(repo, "HEAD");
   const baseTarget = resolveCommit(repo, baseRef);
   const baseCommit = mergeBase(repo, baseTarget, headCommit);
@@ -59,6 +62,7 @@ export function reviewChange(options: ReviewOptions): Review {
   const { kept: keptCommits, skipped: someCommitsSkipped } = sampleCommits(allCommits, MAX_COMMITS);
 
   // Build step 0 (base commit), then advance incrementally through each PR commit.
+  onProgress?.(`Parsing base snapshot (${baseCommit.slice(0, 7)})...`);
   const entries: Array<{
     commit: CommitRef | null;
     snapshot: Snapshot;
@@ -68,7 +72,9 @@ export function reviewChange(options: ReviewOptions): Review {
   let prevCommit = baseCommit;
   let prevSnapshot = entries[0].snapshot;
 
-  for (const hash of keptCommits) {
+  for (let i = 0; i < keptCommits.length; i++) {
+    const hash = keptCommits[i];
+    onProgress?.(`Reading commit ${i + 1}/${keptCommits.length} (${hash.slice(0, 7)})...`);
     const changed = changedFiles(repo, prevCommit, hash);
     const snapshot = advance(repo, prevSnapshot, hash, changed);
     entries.push({ commit: describeCommit(repo, hash), snapshot, changed });
@@ -99,6 +105,7 @@ export function reviewChange(options: ReviewOptions): Review {
   const steps: Step[] = [];
 
   for (let i = 0; i < entries.length; i++) {
+    onProgress?.(`Measuring step ${i}/${entries.length - 1}...`);
     const { commit, snapshot, changed } = entries[i];
     const changedNow = foldersOfChangedFiles(changed);
     for (const folder of changedNow) changedSinceStart.add(folder);
