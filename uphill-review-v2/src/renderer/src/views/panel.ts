@@ -82,6 +82,38 @@ function renderCohesionList(
   return section;
 }
 
+/** Render clickable folder rows ranked by lowest Semantic Cohesion (ConCoh). */
+function renderSemanticList(
+  title: string,
+  entries: Array<{ folder: FolderPath; score: number }>,
+  limit = 12,
+): HTMLElement {
+  const section = el("section", "panel-section");
+  section.append(el("h3", "panel-heading", `${title} (${entries.length})`));
+
+  if (entries.length === 0) {
+    section.append(el("p", "muted", "No folders with 2+ named files at this depth."));
+    return section;
+  }
+
+  const list = el("ul", "panel-list");
+  for (const { folder, score } of entries.slice(0, limit)) {
+    const li = el("li");
+    const button = el("button", "panel-item");
+    button.type = "button";
+    const name = el("span", "mono", folder);
+    const badge = el("span", score < 0.3 ? "tag red" : "tag", score.toFixed(2));
+    button.append(name, badge);
+    button.addEventListener("click", () => {
+      setState({ selection: { kind: "folder", folder } });
+    });
+    li.append(button);
+    list.append(li);
+  }
+  section.append(list);
+  return section;
+}
+
 /** Render the PR summary when nothing is selected. */
 function renderSummary(container: HTMLElement, state: State, step: Step, level: Level): void {
   const review = state.review!;
@@ -98,6 +130,7 @@ function renderSummary(container: HTMLElement, state: State, step: Step, level: 
 
   const hasH = state.colourBy === "cohesion" || state.colourBySecond === "cohesion";
   const hasI = state.colourBy === "offence" || state.colourBySecond === "offence";
+  const hasS = state.colourBy === "semantic" || state.colourBySecond === "semantic";
   const threshold = state.cohesionThreshold;
 
   const lowCohesion = hasH
@@ -112,15 +145,26 @@ function renderSummary(container: HTMLElement, state: State, step: Step, level: 
         )
     : [];
 
+  const semanticRanked = hasS
+    ? Object.entries(level.folders)
+        .filter(([, metrics]) => metrics.semanticCohesion !== null)
+        .map(([folder, metrics]) => ({ folder, score: metrics.semanticCohesion! }))
+        .sort((a, b) => a.score - b.score || a.folder.localeCompare(b.folder))
+    : [];
+
   const uphillLinks =
-    hasI || !hasH
+    hasI || (!hasH && !hasS)
       ? level.links.filter((l) => l.steepness > 0 && l.steepness >= state.minSteepness)
       : [];
 
   if (hasH) {
     addMetricRow(dl, `Low cohesion (H < ${threshold.toFixed(2)})`, String(lowCohesion.length));
   }
-  if (hasI || !hasH) {
+  if (hasS) {
+    const lowSemanticCount = semanticRanked.filter((e) => e.score < 0.3).length;
+    addMetricRow(dl, "Low semantic (< 0.30)", String(lowSemanticCount));
+  }
+  if (hasI || (!hasH && !hasS)) {
     addMetricRow(
       dl,
       `Uphill links (>= ${state.minSteepness.toFixed(2)})`,
@@ -131,21 +175,19 @@ function renderSummary(container: HTMLElement, state: State, step: Step, level: 
   addMetricRow(dl, "Cycles (ADP)", String(level.cycles.length));
   container.append(dl);
 
-  if (hasH && hasI) {
-    const cohSection = renderCohesionList("Lowest cohesion folders (H)", lowCohesion, threshold, 6);
-    const linkSection = renderLinkList("Steepest uphill links", uphillLinks, 6);
-    if (state.colourBy === "cohesion") {
-      container.append(cohSection, linkSection);
-    } else {
-      container.append(linkSection, cohSection);
-    }
-    return;
-  }
+  const activeMetrics = [state.colourBy, state.colourBySecond].filter(
+    (m, idx, arr): m is NonNullable<typeof m> => m !== null && arr.indexOf(m) === idx,
+  );
+  const limit = activeMetrics.length > 1 ? 6 : 12;
 
-  if (hasH) {
-    container.append(renderCohesionList("Lowest cohesion folders (H)", lowCohesion, threshold));
-  } else {
-    container.append(renderLinkList("Steepest uphill links", uphillLinks));
+  for (const metric of activeMetrics) {
+    if (metric === "cohesion") {
+      container.append(renderCohesionList("Lowest cohesion folders (H)", lowCohesion, threshold, limit));
+    } else if (metric === "semantic") {
+      container.append(renderSemanticList("Lowest semantic cohesion", semanticRanked, limit));
+    } else {
+      container.append(renderLinkList("Steepest uphill links", uphillLinks, limit));
+    }
   }
 }
 
@@ -191,7 +233,7 @@ function renderFolder(
   addMetricRow(
     dl,
     "Semantic cohesion",
-    metrics.semanticCohesion === null ? "stub (TODO)" : metrics.semanticCohesion.toFixed(2),
+    metrics.semanticCohesion === null ? "n/a (<2 named files)" : metrics.semanticCohesion.toFixed(2),
   );
   const cycle = metrics.cycleId === null ? null : folderLevel.cycles[metrics.cycleId];
   addMetricRow(dl, "Cycle (ADP)", cycle ? cycle.join(", ") : "none");

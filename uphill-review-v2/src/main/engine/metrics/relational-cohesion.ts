@@ -14,7 +14,7 @@ interface FolderTracker {
 
 /**
  * Relational cohesion H = (R + 1) / N per folder at `depth`.
- * MVP stub: returns 0 so Instability views run end-to-end; implement H later.
+ * Counts unique same-folder file pairs (R) divided by file count (N).
  */
 export function relationalCohesionByFolder(
   files: string[],
@@ -26,14 +26,13 @@ export function relationalCohesionByFolder(
   const getTracker = (folder: FolderPath): FolderTracker => {
     let entry = trackers.get(folder);
     if (!entry) {
-      entry = { files: 0, filetofileImport: new Set()}
-      trackers.set(folder, entry)
+      entry = { files: 0, filetofileImport: new Set() };
+      trackers.set(folder, entry);
     }
     return entry;
-  }
-  // TODO(me): Count same-folder file pairs (R) and files (N), then compute (R + 1) / N.
+  };
 
-  for(const file of files) {
+  for (const file of files) {
     getTracker(folderAt(file,depth)).files += 1;
   }
 

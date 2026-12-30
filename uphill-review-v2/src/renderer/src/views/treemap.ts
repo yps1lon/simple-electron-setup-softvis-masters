@@ -308,12 +308,16 @@ export function drawTreemap(container: HTMLElement, state: State): void {
         : "";
     const isolatedNote =
       metrics && metrics.isolatedFiles !== undefined ? `, ${metrics.isolatedFiles} isolated` : "";
+    const semanticNote =
+      metrics?.semanticCohesion != null
+        ? `\nSemantic = ${metrics.semanticCohesion.toFixed(2)}`
+        : "\nSemantic = n/a";
     const cycleNote =
       inCycle && metrics?.cycleId !== null && activeLevel?.cycles[metrics.cycleId]
         ? `\nCycle (ADP): ${activeLevel.cycles[metrics.cycleId].join(", ")}`
         : "";
     const tipText = metrics
-      ? `${folder}\n${metrics.files} files\nI = ${metrics.instability.toFixed(2)} (Ca=${metrics.afferent}, Ce=${metrics.efferent})\nH = ${metrics.relationalCohesion.toFixed(2)} (R=${metrics.internalImports}, N=${metrics.files}${isolatedNote})${cycleNote}${bivariateNote}`
+      ? `${folder}\n${metrics.files} files\nI = ${metrics.instability.toFixed(2)} (Ca=${metrics.afferent}, Ce=${metrics.efferent})\nH = ${metrics.relationalCohesion.toFixed(2)} (R=${metrics.internalImports}, N=${metrics.files}${isolatedNote})${semanticNote}${cycleNote}${bivariateNote}`
       : `${folder} (container)`;
     group.append("title").text(tipText);
 
@@ -331,6 +335,7 @@ export function drawTreemap(container: HTMLElement, state: State): void {
         .text(trimmed);
 
       const showingCohesion = state.colourBy === "cohesion" || state.colourBySecond === "cohesion";
+      const showingSemantic = state.colourBy === "semantic" || state.colourBySecond === "semantic";
       if (showingCohesion && metrics && !hasChildren && boxW >= 56 && boxH >= 32) {
         const fullReadout = `H ${metrics.relationalCohesion.toFixed(2)} · ${metrics.internalImports}/${metrics.files}`;
         const shortReadout = `H ${metrics.relationalCohesion.toFixed(2)}`;
@@ -348,6 +353,24 @@ export function drawTreemap(container: HTMLElement, state: State): void {
             .attr("x", node.x0 + 5)
             .attr("y", node.y0 + 26)
             .text(readoutFit);
+        }
+      } else if (
+        showingSemantic &&
+        metrics &&
+        metrics.semanticCohesion !== null &&
+        !hasChildren &&
+        boxW >= 56 &&
+        boxH >= 32
+      ) {
+        const readout = `S ${metrics.semanticCohesion.toFixed(2)}`;
+        const maxMonoChars = Math.floor((boxW - 10) / 7.6);
+        if (readout.length <= maxMonoChars) {
+          group
+            .append("text")
+            .attr("class", "tile-metric")
+            .attr("x", node.x0 + 5)
+            .attr("y", node.y0 + 26)
+            .text(readout);
         }
       }
     }
@@ -374,7 +397,9 @@ export function drawTreemap(container: HTMLElement, state: State): void {
           });
 
     const muteForCohesion =
-      state.colourBy === "cohesion" && state.colourBySecond === null && state.selection === null;
+      (state.colourBy === "cohesion" || state.colourBy === "semantic") &&
+      state.colourBySecond === null &&
+      state.selection === null;
     arrowLayer.classList.toggle("cohesion-muted", muteForCohesion);
 
     const controller = drawArrows(

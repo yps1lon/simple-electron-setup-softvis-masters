@@ -315,7 +315,7 @@ function render(state: State): void {
   // Place active metric slider(s) on the toolbar and inactive one(s) inside Display.
   const hasI = state.colourBy === "offence" || state.colourBySecond === "offence";
   const hasH = state.colourBy === "cohesion" || state.colourBySecond === "cohesion";
-  const steepnessOnToolbar = !(hasH && !hasI);
+  const steepnessOnToolbar = hasI;
   const cohesionOnToolbar = hasH;
 
   ui.steepnessField.hidden = !steepnessOnToolbar;

@@ -77,9 +77,9 @@ export interface FolderMetrics {
   isolatedExamples?: string[];
 
   /**
-   * Mean cosine similarity of each file's name vector to the folder's
-   * average (TF-IDF over names in the code), 0..1. Is the folder about one
-   * thing? Null when fewer than two files have names to compare.
+   * Mean pairwise cosine similarity (ConCoh, Candela et al. 2016) over
+   * unit-length TF-IDF name vectors in the folder, 0..1. Is the folder about
+   * one thing? Null when fewer than two files have names to compare.
    */
   semanticCohesion: number | null;
 

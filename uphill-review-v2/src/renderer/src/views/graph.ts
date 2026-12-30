@@ -15,7 +15,9 @@ interface GraphNode extends d3.SimulationNodeDatum {
   efferent: number;
   internalImports: number;
   relationalCohesion: number;
+  semanticCohesion: number | null;
   isolatedFiles?: number;
+  cycleNote: string;
   fill: string;
   changed: boolean;
   inCycle: boolean;
@@ -163,7 +165,12 @@ export function drawGraph(container: HTMLElement, state: State): void {
       efferent: metrics.efferent,
       internalImports: metrics.internalImports,
       relationalCohesion: metrics.relationalCohesion,
+      semanticCohesion: metrics.semanticCohesion,
       isolatedFiles: metrics.isolatedFiles,
+      cycleNote:
+        state.showCycles && metrics.cycleId !== null && level.cycles[metrics.cycleId]
+          ? `\nCycle (ADP): ${level.cycles[metrics.cycleId].join(", ")}`
+          : "",
       fill: fillForSelection(
         folder,
         metrics,
@@ -354,7 +361,7 @@ export function drawGraph(container: HTMLElement, state: State): void {
     .append("title")
     .text(
       (d) =>
-        `${d.id}\n${d.files} files\nI = ${d.instability.toFixed(2)} (Ca=${d.afferent}, Ce=${d.efferent})\nH = ${d.relationalCohesion.toFixed(2)} (R=${d.internalImports}, N=${d.files}${d.isolatedFiles !== undefined ? `, ${d.isolatedFiles} isolated` : ""})${d.bivariateNote}`,
+        `${d.id}\n${d.files} files\nI = ${d.instability.toFixed(2)} (Ca=${d.afferent}, Ce=${d.efferent})\nH = ${d.relationalCohesion.toFixed(2)} (R=${d.internalImports}, N=${d.files}${d.isolatedFiles !== undefined ? `, ${d.isolatedFiles} isolated` : ""})\nSemantic = ${d.semanticCohesion === null ? "n/a" : d.semanticCohesion.toFixed(2)}${d.cycleNote}${d.bivariateNote}`,
     );
 
   // Force simulation: forceX + forceY keep disconnected folders inside the viewport.
