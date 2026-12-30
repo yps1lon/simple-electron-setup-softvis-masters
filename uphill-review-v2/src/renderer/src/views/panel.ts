@@ -1,5 +1,27 @@
-import type { FolderLink, FolderMetrics, FolderPath, Level, Step } from "../../../shared/types";
-import { currentLevel, currentStep, setState, type State } from "../state";
+import type {
+  Decision,
+  DecisionRecord,
+  FolderLink,
+  FolderMetrics,
+  FolderPath,
+  Level,
+  Step,
+} from "../../../shared/types";
+import { currentLevel, currentStep, getState, setState, type State } from "../state";
+
+const DECISION_LABEL: Record<Decision, string> = {
+  meant: "Meant",
+  move: "Fix: move",
+  flip: "Fix: flip",
+};
+
+function findDecision(
+  decisions: DecisionRecord[],
+  from: FolderPath,
+  to: FolderPath,
+): DecisionRecord | null {
+  return decisions.find((d) => d.from === from && d.to === to) ?? null;
+}
 
 /** Create a small DOM element with optional class and text. */
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -21,7 +43,12 @@ function addMetricRow(dl: HTMLDListElement, label: string, value: string): void 
 }
 
 /** Render clickable link rows (e.g. steepest uphill links or a folder's in/out links). */
-function renderLinkList(title: string, links: FolderLink[], limit = 12): HTMLElement {
+function renderLinkList(
+  title: string,
+  links: FolderLink[],
+  decisions: DecisionRecord[],
+  limit = 12,
+): HTMLElement {
   const section = el("section", "panel-section");
   section.append(el("h3", "panel-heading", `${title} (${links.length})`));
 
@@ -36,9 +63,18 @@ function renderLinkList(title: string, links: FolderLink[], limit = 12): HTMLEle
     const button = el("button", "panel-item");
     button.type = "button";
     const route = el("span", "mono", `${link.from} -> ${link.to}`);
+    const tags = el("span", "panel-tags");
+    const saved = findDecision(decisions, link.from, link.to);
+    if (saved) {
+      const grew = saved.decision === "meant" && link.imports > saved.imports;
+      tags.append(
+        el("span", grew ? "tag amber" : "tag blue", grew ? "grew" : saved.decision),
+      );
+    }
     const badgeClass = link.steepness > 0 ? "tag red" : "tag";
     const badge = el("span", badgeClass, `${link.steepness >= 0 ? "+" : ""}${link.steepness.toFixed(2)}`);
-    button.append(route, badge);
+    tags.append(badge);
+    button.append(route, tags);
     button.addEventListener("click", () => {
       setState({ selection: { kind: "link", from: link.from, to: link.to } });
     });
@@ -173,6 +209,9 @@ function renderSummary(container: HTMLElement, state: State, step: Step, level: 
   }
   addMetricRow(dl, "Changed folders", String(step.foldersChangedSinceStart.length));
   addMetricRow(dl, "Cycles (ADP)", String(level.cycles.length));
+  if (review.decisions.length > 0) {
+    addMetricRow(dl, "Recorded decisions", String(review.decisions.length));
+  }
   container.append(dl);
 
   const activeMetrics = [state.colourBy, state.colourBySecond].filter(
@@ -186,7 +225,7 @@ function renderSummary(container: HTMLElement, state: State, step: Step, level: 
     } else if (metric === "semantic") {
       container.append(renderSemanticList("Lowest semantic cohesion", semanticRanked, limit));
     } else {
-      container.append(renderLinkList("Steepest uphill links", uphillLinks, limit));
+      container.append(renderLinkList("Steepest uphill links", uphillLinks, review.decisions, limit));
     }
   }
 }
@@ -265,10 +304,113 @@ function renderFolder(
     container.append(isoSection);
   }
 
+  const decisions = state.review?.decisions ?? [];
   const outgoing = folderLevel.links.filter((l) => l.from === folder);
   const incoming = folderLevel.links.filter((l) => l.to === folder);
-  container.append(renderLinkList("Imports out (efferent)", outgoing));
-  container.append(renderLinkList("Imported by (afferent)", incoming));
+  container.append(renderLinkList("Imports out (efferent)", outgoing, decisions));
+  container.append(renderLinkList("Imported by (afferent)", incoming, decisions));
+}
+
+/** Render architecture.yaml decision controls for the selected folder link. */
+function renderDecisionSection(state: State, link: FolderLink): HTMLElement {
+  const section = el("section", "panel-section");
+  section.append(el("h3", "panel-heading", "Decision (architecture.yaml)"));
+
+  const review = state.review!;
+  const saved = findDecision(review.decisions, link.from, link.to);
+  const grew = saved !== null && saved.decision === "meant" && link.imports > saved.imports;
+  const errorLine = el("p", "decision-error");
+  errorLine.hidden = true;
+
+  const updateDecisions = (decisions: DecisionRecord[]) => {
+    const latest = getState().review;
+    if (latest) {
+      setState({ review: { ...latest, decisions } });
+    }
+  };
+
+  if (saved !== null) {
+    const summary = el("p", "decision-state");
+    const noteText = saved.note ? ` ("${saved.note}")` : "";
+    summary.textContent =
+      `Recorded: ${DECISION_LABEL[saved.decision]}${noteText} ` +
+      `at ${saved.imports} imports, by ${saved.by} on ${saved.date}.`;
+    section.append(summary);
+
+    if (grew) {
+      section.append(
+        el(
+          "p",
+          "decision-warn",
+          `This link was marked meant at ${saved.imports} imports and now has ${link.imports}. Record an updated decision if needed.`,
+        ),
+      );
+    }
+
+    const undo = el("button", "btn", "Undo decision");
+    undo.type = "button";
+    undo.addEventListener("click", async () => {
+      if (!state.repo) return;
+      undo.disabled = true;
+      errorLine.hidden = true;
+      try {
+        const next = await window.uphill.removeDecision(state.repo, link.from, link.to);
+        updateDecisions(next);
+      } catch (err) {
+        undo.disabled = false;
+        errorLine.textContent = err instanceof Error ? err.message : String(err);
+        errorLine.hidden = false;
+      }
+    });
+    section.append(undo);
+  }
+
+  if (saved === null || grew) {
+    const noteInput = el("input", "decision-note");
+    noteInput.type = "text";
+    noteInput.placeholder = "Note (optional)";
+    noteInput.setAttribute("aria-label", "Optional note for architectural decision");
+
+    const row = el("div", "decision-buttons");
+    const choices: Array<[Decision, string, string]> = [
+      ["meant", "Meant", "Keep this link: stays quiet in later reviews until it grows."],
+      ["move", "Fix: move", "Move the imported code down to a stabler folder."],
+      ["flip", "Fix: flip", "Invert the dependency using an interface, type, or event."],
+    ];
+    const buttons: HTMLButtonElement[] = [];
+
+    for (const [decision, label, title] of choices) {
+      const btn = el("button", "btn", label);
+      btn.type = "button";
+      btn.title = title;
+      btn.addEventListener("click", async () => {
+        if (!state.repo) return;
+        for (const b of buttons) b.disabled = true;
+        errorLine.hidden = true;
+        try {
+          const next = await window.uphill.recordDecision(state.repo, {
+            from: link.from,
+            to: link.to,
+            decision,
+            imports: link.imports,
+            note: noteInput.value.trim() || undefined,
+          });
+          updateDecisions(next);
+        } catch (err) {
+          for (const b of buttons) b.disabled = false;
+          errorLine.textContent = err instanceof Error ? err.message : String(err);
+          errorLine.hidden = false;
+        }
+      });
+      buttons.push(btn);
+      row.append(btn);
+    }
+
+    section.append(row, noteInput);
+  }
+
+  section.append(errorLine);
+  return section;
 }
 
 /** Render details for one selected folder-to-folder link. */
@@ -309,6 +451,7 @@ function renderLink(
     link.kind === "parent-to-child" ? "Parent -> child (entrypoint/barrel)" : "Cross-module",
   );
   container.append(dl);
+  container.append(renderDecisionSection(state, link));
 
   const section = el("section", "panel-section");
   section.append(el("h3", "panel-heading", `Example file imports (${link.examples.length})`));
