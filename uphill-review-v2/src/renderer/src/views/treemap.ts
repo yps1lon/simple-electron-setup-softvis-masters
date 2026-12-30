@@ -264,7 +264,7 @@ export function drawTreemap(container: HTMLElement, state: State): void {
 
     const isSelected = selectedFolderPath === folder;
     const isChanged = folderWasChanged(folder, step.foldersChangedSinceStart);
-    const inCycle = metrics !== null && metrics.cycleId !== null;
+    const inCycle = state.showCycles && metrics !== null && metrics.cycleId !== null;
 
     const stroke = isSelected
       ? "#ffffff"
@@ -308,8 +308,12 @@ export function drawTreemap(container: HTMLElement, state: State): void {
         : "";
     const isolatedNote =
       metrics && metrics.isolatedFiles !== undefined ? `, ${metrics.isolatedFiles} isolated` : "";
+    const cycleNote =
+      inCycle && metrics?.cycleId !== null && activeLevel?.cycles[metrics.cycleId]
+        ? `\nCycle (ADP): ${activeLevel.cycles[metrics.cycleId].join(", ")}`
+        : "";
     const tipText = metrics
-      ? `${folder}\n${metrics.files} files\nI = ${metrics.instability.toFixed(2)} (Ca=${metrics.afferent}, Ce=${metrics.efferent})\nH = ${metrics.relationalCohesion.toFixed(2)} (R=${metrics.internalImports}, N=${metrics.files}${isolatedNote})${bivariateNote}`
+      ? `${folder}\n${metrics.files} files\nI = ${metrics.instability.toFixed(2)} (Ca=${metrics.afferent}, Ce=${metrics.efferent})\nH = ${metrics.relationalCohesion.toFixed(2)} (R=${metrics.internalImports}, N=${metrics.files}${isolatedNote})${cycleNote}${bivariateNote}`
       : `${folder} (container)`;
     group.append("title").text(tipText);
 
@@ -381,6 +385,7 @@ export function drawTreemap(container: HTMLElement, state: State): void {
         setState({ selection: { kind: "link", from: link.from, to: link.to } });
       },
       state.bundleBeta,
+      state.showCycles,
     );
     highlightFolder = (box) => {
       if (muteForCohesion) arrowLayer.classList.toggle("cohesion-muted", box === null);

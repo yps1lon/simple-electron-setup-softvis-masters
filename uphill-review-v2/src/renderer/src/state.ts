@@ -34,6 +34,8 @@ export interface State {
   bundleBeta: number;
   /** Whether cross-folder dependency arrows/links are shown in overview. */
   showArrows: boolean;
+  /** Whether amber cycle (ADP) outlines and arrow marks are shown. */
+  showCycles: boolean;
   selection: Selection;
 }
 
@@ -49,6 +51,7 @@ let state: State = {
   cohesionThreshold: 1.5,
   bundleBeta: 0.85,
   showArrows: true,
+  showCycles: true,
   selection: null,
 };
 

@@ -128,6 +128,7 @@ function renderSummary(container: HTMLElement, state: State, step: Step, level: 
     );
   }
   addMetricRow(dl, "Changed folders", String(step.foldersChangedSinceStart.length));
+  addMetricRow(dl, "Cycles (ADP)", String(level.cycles.length));
   container.append(dl);
 
   if (hasH && hasI) {
@@ -192,7 +193,8 @@ function renderFolder(
     "Semantic cohesion",
     metrics.semanticCohesion === null ? "stub (TODO)" : metrics.semanticCohesion.toFixed(2),
   );
-  addMetricRow(dl, "Cycle (ADP)", metrics.cycleId === null ? "none" : `#${metrics.cycleId + 1}`);
+  const cycle = metrics.cycleId === null ? null : folderLevel.cycles[metrics.cycleId];
+  addMetricRow(dl, "Cycle (ADP)", cycle ? cycle.join(", ") : "none");
   container.append(dl);
 
   // Inside-folder breakdown (Abdeen et al. 2014): surface files with 0 internal imports.

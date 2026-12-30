@@ -38,6 +38,7 @@ const ui = {
   bundleBeta: byId<HTMLInputElement>("bundle-beta"),
   bundleBetaValue: byId<HTMLOutputElement>("bundle-beta-value"),
   showArrows: byId<HTMLInputElement>("show-arrows"),
+  showCycles: byId<HTMLInputElement>("show-cycles"),
   menuSteepnessRow: byId<HTMLLabelElement>("menu-steepness-row"),
   menuSteepness: byId<HTMLInputElement>("menu-steepness"),
   menuSteepnessValue: byId<HTMLOutputElement>("menu-steepness-value"),
@@ -137,6 +138,9 @@ bindRangeSlider(ui.bundleBeta, ui.bundleBetaValue, (v) => setState({ bundleBeta:
 
 ui.showArrows.addEventListener("change", () => {
   setState({ showArrows: ui.showArrows.checked });
+});
+ui.showCycles.addEventListener("change", () => {
+  setState({ showCycles: ui.showCycles.checked });
 });
 
 // Collapsible Display menu (click button to toggle, click outside or Escape to close).
@@ -238,7 +242,9 @@ function renderLegend(state: State): void {
   appendSwatch("swatch crimson", "Outgoing imports");
   appendSwatch("swatch green", "Incoming imports");
   appendSwatch("swatch blue", "Changed in PR");
-  appendSwatch("swatch amber", "Cycle (ADP)");
+  if (state.showCycles) {
+    appendSwatch("swatch amber", "Cycle (ADP)");
+  }
 }
 
 /** Render treemap, force-directed graph, or both side by side. */
@@ -334,6 +340,7 @@ function render(state: State): void {
   ui.bundleBeta.value = String(state.bundleBeta);
   ui.bundleBetaValue.textContent = state.bundleBeta.toFixed(2);
   ui.showArrows.checked = state.showArrows;
+  ui.showCycles.checked = state.showCycles;
 
   renderLegend(state);
   renderViews(state);

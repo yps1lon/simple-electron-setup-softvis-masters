@@ -282,9 +282,9 @@ export function arrowDefs(): SVGDefsElement {
   return defs;
 }
 
-function baseKindOf(arrow: Arrow): VisualKind {
+function baseKindOf(arrow: Arrow, showCycles: boolean): VisualKind {
   if (arrow.direction !== "plain") return arrow.direction;
-  if (arrow.link.inCycle) return "cycle";
+  if (showCycles && arrow.link.inCycle) return "cycle";
   return "flow";
 }
 
@@ -327,6 +327,7 @@ export function drawArrows(
   boxByFolder: Map<FolderPath, Box>,
   onSelectLink: (link: FolderLink) => void,
   bundleBeta: number = DEFAULT_BUNDLE_BETA,
+  showCycles = true,
 ): ArrowLayerController {
   layer.replaceChildren();
   const isDense = arrows.length > 12;
@@ -367,7 +368,7 @@ export function drawArrows(
     const width = isDense
       ? 1 + (arrow.link.imports / mostImports) * 2.2
       : 1.25 + (arrow.link.imports / mostImports) * 3.25;
-    const baseKind = baseKindOf(arrow);
+    const baseKind = baseKindOf(arrow, showCycles);
 
     let glowEl: SVGPathElement | null = null;
     if (arrow.story !== null) {
@@ -394,7 +395,7 @@ export function drawArrows(
       (arrow.link.importsAdded > 0 ? ` (+${arrow.link.importsAdded} in this PR)` : "") +
       `\nsteepness ${arrow.link.steepness.toFixed(2)}` +
       (arrow.story ? `\nbecame uphill in this PR by ${arrow.story}` : "") +
-      (arrow.link.inCycle ? "\npart of a cycle" : "");
+      (showCycles && arrow.link.inCycle ? "\npart of a cycle" : "");
     hit.append(tip);
     hit.addEventListener("click", (event) => {
       event.stopPropagation();

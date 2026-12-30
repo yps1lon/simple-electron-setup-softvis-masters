@@ -63,12 +63,16 @@ function radiusForFiles(files: number): number {
 }
 
 /** Pick visual link style: solid out/in when a folder is selected, else cycle or directional flow gradient. */
-function styleForLink(link: FolderLink, selectedFolder: FolderPath | null): LinkStyle {
+function styleForLink(
+  link: FolderLink,
+  selectedFolder: FolderPath | null,
+  showCycles: boolean,
+): LinkStyle {
   if (selectedFolder !== null) {
     if (link.from === selectedFolder) return "out";
     if (link.to === selectedFolder) return "in";
   }
-  if (link.inCycle) return "cycle";
+  if (showCycles && link.inCycle) return "cycle";
   return "flow";
 }
 
@@ -169,7 +173,7 @@ export function drawGraph(container: HTMLElement, state: State): void {
         state.cohesionThreshold,
       ),
       changed: folderWasChanged(folder, step.foldersChangedSinceStart),
-      inCycle: metrics.cycleId !== null,
+      inCycle: state.showCycles && metrics.cycleId !== null,
       selected: selectedFolder === folder,
       bivariateNote:
         state.colourBySecond !== null && state.colourBySecond !== state.colourBy
@@ -198,7 +202,7 @@ export function drawGraph(container: HTMLElement, state: State): void {
     source: link.from,
     target: link.to,
     link,
-    style: styleForLink(link, selectedFolder),
+    style: styleForLink(link, selectedFolder, state.showCycles),
     gradId: `fg-grad-${i}`,
   }));
 
