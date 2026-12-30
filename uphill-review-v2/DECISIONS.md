@@ -72,3 +72,31 @@
 - Nested model level: encoding & interaction / abstraction
 - Read more: `Abdeen2014_Package_Blueprint.pdf`; `Paixao2018_Empirical_Study_Cohesion_Coupling.pdf`; Holten (2006) *Hierarchical Edge Bundles* (`beta` parameter); see `RESEARCH_TRACE.md`.
 
+## 2026-12-30 Iterative Tarjan's SCC for ADP folder cycles and Display cycle toggle
+- Problem: `metrics/cycles.ts` was still stubbed on `main`, leaving amber cycle outlines, amber cycle arrows, and panel cycle readouts inert even though `origin/Ludvik` (`48685c7`) had already implemented cycle detection before the Display menu and bundled arrows landed.
+- Options: (1) Recursive Tarjan's SCC (risks stack overflow on deep graphs), (2) Kosaraju's two-pass SCC (needs building a reversed graph), (3) iterative Tarjan's SCC ported from `origin/Ludvik` with deterministic sorted output + `showCycles` toggle tucked into the collapsible `Display` popover.
+- Choice: Option 3. One linear `O(V + E)` pass with an explicit stack, deterministic `cycleId` ordering across runs, `showCycles` inside `Display` so the toolbar stays single-row, and full cycle member lists (`cycle.join(", ")`) in `panel.ts` and folder tooltips.
+- Trade-off: Slightly more state bookkeeping than recursive Tarjan's, and when a folder is both changed in the PR and in a cycle, amber still takes outline precedence until `Show cycle marks (ADP)` is unchecked.
+- Edge cases: Handled: empty graph, chains with no loops, self-loops excluded (`component.length >= 2`), duplicate edges, multi-folder cycles (size 2 and 3+), deterministic sorting. Out of scope: highlighting individual shortest feedback arcs to break a cycle.
+- Nested model level: algorithm / encoding & interaction
+- Read more: Robert Tarjan (1972), *Depth-First Search and Linear Graph Algorithms*; Robert C. Martin, *Clean Architecture* (Acyclic Dependencies Principle).
+
+## 2026-12-30 Semantic cohesion via smoothed TF-IDF and exact mean pairwise cosine (`ConCoh`)
+- Problem: `metrics/semantic-cohesion.ts` returned `null` for every folder, leaving the Semantic colour mode hatched and `panel.ts` showing `"stub (TODO)"`. Naive cosine to folder centroid also inflates small 2-file folders with zero shared words to `1 / sqrt(2) = 0.71` because each file makes up half of the centroid.
+- Options: (1) Naive cosine similarity to folder centroid (`||S|| / k`, suffers from `1 / sqrt(k)` self-inclusion bias), (2) brute-force `O(k^2)` pairwise cosine loops per folder, (3) smoothed TF-IDF (`log((D + 1) / (df + 1)) + 1`, unit L2 vectors) + exact mean pairwise cosine (`ConCoh`, Candela et al. 2016) computed in linear `O(T)` time via the identity `(||S||^2 - k) / (k * (k - 1))`.
+- Choice: Option 3. Gives exact `0.00` for disjoint files and `1.00` for identical files regardless of folder size `k`, avoids `O(k^2)` blowup on large folders, matches `Candela2016_Cohesion_Coupling_Remodularization.pdf` directly, and uses smoothed IDF so shared terms in small repos never collapse to zero weight.
+- Trade-off: Identifier splitting (`imports.ts`) uses camelCase/snake_case + stop-words without a full Porter stemmer, so inflected forms (e.g. `invoice` vs `invoicing`) remain distinct terms.
+- Edge cases: Handled: empty repos, single-file folders (`null`), folders with `< 2` named files such as barrel-only folders (`null`), ubiquitous terms across every file (smoothed IDF >= 1), floating-point drift clamped to `[0, 1]`, depth merging. Out of scope: Porter stemming and comment/string-literal text extraction.
+- Nested model level: abstraction / algorithm
+- Read more: `Candela2016_Cohesion_Coupling_Remodularization.pdf`; `Bavota2013_Developers_Perception_of_Coupling.pdf`; `OCinneide2012_Experimental_Assessment_Software_Metrics.pdf`; Manning, Raghavan & Schutze, *Introduction to Information Retrieval* (Ch. 6, TF-IDF and Cosine Similarity).
+
+## 2026-12-30 Comment-preserving `architecture.yaml` persistence and panel decision controls
+- Problem: `engine/decisions.ts` was stubbed and `panel.ts` had no UI to record or undo architectural decisions (`meant`, `move`, `flip`) on links.
+- Options: (1) JSON file (no human comments, noisy diffs), (2) `yaml.stringify` from plain JS objects (wipes out hand-written comments on every save), (3) `yaml.parseDocument` AST editing ported from v1 + inline decision buttons, optional note, undo, and `grew` warning in `panel.ts`.
+- Choice: Option 3. Preserves human comments and ordering in `architecture.yaml`, replaces duplicate `(from, to)` entries in place, and flags a `meant` link again (`grew` amber tag + warning) once its import count rises above the recorded baseline.
+- Trade-off: Slightly more YAML AST code (`isMap`, `isSeq`, `YAMLSeq`) than plain `stringify`, and decisions are keyed by `(from, to)` at the selected depth rather than individual file paths.
+- Edge cases: Handled: missing `architecture.yaml` (returns `[]` without creating a file on read/delete), empty or whitespace notes omitted, malformed entries skipped, invalid YAML syntax throws an error with the file path, async button disabling + error display in `panel.ts`. Out of scope: automatic PR comment generation.
+- Nested model level: domain / encoding & interaction
+- Read more: `yaml` package `parseDocument` API docs; `uphill-review` v1 `src/engine/decisions.ts`.
+
+
